@@ -1,0 +1,36 @@
+# Blueprint de Render: crea la API y el front con el plan gratuito.
+# En Render: New → Blueprint → elegí este repositorio. Ver "Publicar gratis" en el README.
+services:
+  # API (FastAPI). Plan gratuito: se duerme tras 15 min sin uso y tarda ~1 min en despertar.
+  - type: web
+    name: rutas-cursada-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --app-dir src --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/salud
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL      # cadena del Session pooler de Supabase
+        sync: false
+      - key: CORS_ORIGINS      # URL del front, ej. https://rutas-cursada.onrender.com
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_TOKEN
+        generateValue: true
+
+  # Front (React). Sitio estático: gratis y siempre despierto.
+  - type: web
+    name: rutas-cursada
+    runtime: static
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: frontend/dist
+    envVars:
+      - key: VITE_API_URL      # URL de la API + /api, ej. https://rutas-cursada-api.onrender.com/api
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

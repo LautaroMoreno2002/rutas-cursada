@@ -1,0 +1,51 @@
+# Actualiza la oferta de comisiones en la base (Supabase) desde el PDF de la UNGS.
+#   · Automático: lunes y jueves. Al principio y a mitad de año el PDF cambia
+#     (primero sin aulas, después con aulas) y así se toma la versión nueva.
+#   · Manual: Actions → "Actualizar oferta" → Run workflow (opcional: también carreras).
+# Requiere el secret DATABASE_URL (Settings → Secrets and variables → Actions).
+name: Actualizar oferta
+
+on:
+  schedule:
+    - cron: "37 11 * * 1,4"   # 08:37 de Argentina (UTC-3)
+  workflow_dispatch:
+    inputs:
+      carreras:
+        description: "¿Volver a scrapear también todas las carreras? (tarda ~10 min)"
+        type: boolean
+        default: false
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      URL_BASE: https://www.ungs.edu.ar
+      URL_CARRERAS: https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras
+      URL_PERIODO: https://www.ungs.edu.ar/estudiar-en-la-ungs/inscripciones/oferta-academica-mesas-de-examen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Verificar el secret
+        run: test -n "$DATABASE_URL" || (echo "::error::Falta el secret DATABASE_URL" && exit 1)
+
+      - name: Carreras y planes de estudio
+        if: ${{ inputs.carreras }}
+        run: |
+          python src/scrapper/extractor_carreras.py --todas
+          python src/manage.py importar-carreras data/carreras.json
+
+      - name: Oferta de comisiones (PDF)
+        run: |
+          python src/scrapper/extractor_periodo.py
+          python src/scrapper/leer_periodo.py
+          python src/manage.py importar-oferta data/periodo_con_materias.json
+
+      - name: Resumen
+        run: python src/manage.py estado
