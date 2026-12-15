@@ -8,6 +8,8 @@
 -- ============================================================
 
 DROP TABLE IF EXISTS
+    public.alumno_materia,
+    public.alumno,
     public.horario,
     public.comision_docente,
     public.comision,

@@ -54,8 +54,11 @@ def extraer_correlativas(correlativas_str):
     if texto.lower() in ("", "ninguna", "no tiene", "sin correlativas"):
         return "No tiene correlativas"
 
-    # Numeral romano pegado a la materia siguiente: "Programación IÁlgebra"
-    texto = re.sub(r"(?<![IVX])(I{1,3}|IV|V|VI)(?![IVX])(?=[A-ZÁÉÍÓÚÑ])", r"\1, ", texto)
+    # Numeral romano pegado a la materia siguiente:
+    #   "Programación IIBases de Datos"    -> "Programación II, Bases de Datos"
+    #   "Programación IIntroducción a ..." -> "Programación I, Introducción a ..."
+    # (va precedido de un espacio y seguido de Mayúscula + minúscula)
+    texto = re.sub(r"(?<=\s)(I{1,3}|IV|VI|V)(?=[A-ZÁÉÍÓÚÑ][a-záéíóúñ])", r"\1, ", texto)
 
     partes = re.split(r"\s*[□•|→·;,\-–]\s*", texto)
     return [p.strip() for p in partes if len(p.strip()) > 3]
@@ -269,7 +272,40 @@ def mostrar_menu_carreras(carreras):
         print(f"{i} - {carrera['carrera']}")
 
 
+def elegir_carreras(carreras, args):
+    """Selección por argumentos (--todas / --carrera) o, si no hay, con el menú."""
+    if args.todas:
+        return carreras
+    if args.carrera:
+        buscadas = {c.lower() for c in args.carrera}
+        elegidas = [c for c in carreras if c["carrera"].lower() in buscadas]
+        if not elegidas:
+            sys.exit("❌ Ninguna carrera coincide con --carrera.")
+        return elegidas
+
+    mostrar_menu_carreras(carreras)
+    try:
+        opcion = int(input("\n👉 Seleccione una carrera: "))
+    except ValueError:
+        sys.exit("❌ Debe ingresar un número.")
+
+    if opcion == 0:
+        print("\n🚀 Se scrapearán TODAS las carreras.")
+        return carreras
+    if 1 <= opcion <= len(carreras):
+        print(f"\n🎯 Carrera seleccionada: {carreras[opcion - 1]['carrera']}")
+        return [carreras[opcion - 1]]
+    sys.exit("❌ Opción inválida.")
+
+
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Extrae carreras, planes de estudio e itinerarios.")
+    parser.add_argument("--todas", action="store_true", help="todas las carreras, sin menú")
+    parser.add_argument("--carrera", action="append", help='nombre exacto, ej. "Licenciatura en Sistemas" (repetible)')
+    args = parser.parse_args()
+
     if not URL_CARRERAS:
         sys.exit("❌ Falta URL_CARRERAS en el archivo .env")
 
@@ -281,21 +317,8 @@ if __name__ == "__main__":
     if not carreras:
         sys.exit("❌ No se pudieron descubrir carreras.")
 
-    mostrar_menu_carreras(carreras)
-
-    # 2️⃣ Selección del usuario
-    try:
-        opcion = int(input("\n👉 Seleccione una carrera: "))
-    except ValueError:
-        sys.exit("❌ Debe ingresar un número.")
-
-    if opcion == 0:
-        print("\n🚀 Se scrapearán TODAS las carreras.")
-    elif 1 <= opcion <= len(carreras):
-        carreras = [carreras[opcion - 1]]
-        print(f"\n🎯 Carrera seleccionada: {carreras[0]['carrera']}")
-    else:
-        sys.exit("❌ Opción inválida.")
+    # 2️⃣ Selección (argumentos o menú)
+    carreras = elegir_carreras(carreras, args)
 
     # 3️⃣ Se crea la carpeta de salida si no existe (antes de extraer,
     #    para no perder el trabajo si no se puede crear)

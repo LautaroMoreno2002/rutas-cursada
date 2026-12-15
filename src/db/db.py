@@ -2,7 +2,7 @@
 Crea la base de datos de rutas-cursada en PostgreSQL (Supabase).
 
 Uso (desde cualquier carpeta):
-    python src/db/db.py            # crea todo: 01 → 04
+    python src/db/db.py            # crea todo: 01 → 05
     python src/db/db.py --reset    # borra todo y lo vuelve a crear
     python src/db/db.py --local    # sin 04_seguridad.sql (Postgres local, sin Supabase)
 
@@ -24,7 +24,7 @@ CARPETA_SQL = Path(__file__).resolve().parent / "sql"
 RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 SCRIPT_RESET = "00_borrar_todo.sql"
-SCRIPTS = ["01_tablas.sql", "02_claves.sql", "03_indices.sql", "04_seguridad.sql"]
+SCRIPTS = ["01_tablas.sql", "02_claves.sql", "03_indices.sql", "04_seguridad.sql", "05_alumnos.sql"]
 SCRIPT_SOLO_SUPABASE = "04_seguridad.sql"
 
 load_dotenv(RAIZ_PROYECTO / ".env")
@@ -33,7 +33,8 @@ load_dotenv(RAIZ_PROYECTO / ".env")
 def get_db_connection():
     url = os.getenv("DATABASE_URL")
     if url:
-        return psycopg2.connect(url)
+        # SQLAlchemy usa "postgresql+psycopg2://"; psycopg2 solo entiende "postgresql://"
+        return psycopg2.connect(url.replace("postgresql+psycopg2://", "postgresql://", 1))
     return psycopg2.connect(
         host=os.getenv("DB_HOST"),
         dbname=os.getenv("DB_NAME", "postgres"),

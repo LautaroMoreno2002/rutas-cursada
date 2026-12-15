@@ -9,9 +9,10 @@ Modelo de datos en PostgreSQL (Supabase) para guardar las carreras de la UNGS, s
 3. [Bloque 1 · Carreras y planes de estudio](#bloque-1--carreras-y-planes-de-estudio)
 4. [Bloque 2 · Oferta por semestre](#bloque-2--oferta-por-semestre)
 5. [El puente entre los dos bloques](#el-puente-entre-los-dos-bloques)
-6. [Decisiones de diseño](#decisiones-de-diseño)
-7. [Cómo crear la base](#cómo-crear-la-base)
-8. [Consultas de ejemplo](#consultas-de-ejemplo)
+6. [Bloque 3 · Alumnos](#bloque-3--alumnos)
+7. [Decisiones de diseño](#decisiones-de-diseño)
+8. [Cómo crear la base](#cómo-crear-la-base)
+9. [Consultas de ejemplo](#consultas-de-ejemplo)
 
 ---
 
@@ -57,6 +58,10 @@ erDiagram
     tipo_clase |o--o{ horario : "clasifica"
     aula |o--o{ horario : "aloja"
     edificio |o--o{ aula : "contiene"
+    carrera |o--o{ alumno : "estudia"
+    alumno ||--o{ alumno_materia : "registra"
+    materia ||--o{ alumno_materia : "aprobada o en curso"
+    comision |o--o{ alumno_materia : "cursa en"
 
     carrera {
         int id PK
@@ -170,6 +175,23 @@ erDiagram
         date fecha_inicio
         date fecha_fin
         varchar compartido_con
+    }
+    alumno {
+        int id PK
+        varchar nombre
+        varchar email UK
+        varchar password_hash
+        int carrera_id FK
+        jsonb preferencias
+        timestamptz creado
+    }
+    alumno_materia {
+        int alumno_id PK, FK
+        int materia_id PK, FK
+        varchar estado "cursando o aprobada"
+        numeric nota
+        int comision_id FK
+        timestamptz actualizado
     }
 ```
 
@@ -291,6 +313,24 @@ Con esta tabla se responde la pregunta central del proyecto: **¿qué comisiones
 
 ---
 
+## Bloque 3 · Alumnos
+
+Tablas de la aplicación (`05_alumnos.sql`): quién usa el sitio y cómo va con su carrera.
+
+### `alumno`
+La cuenta: nombre, email (único, en minúsculas) y la contraseña **hasheada con bcrypt**. `carrera_id` es la carrera que eligió y `preferencias` guarda los últimos parámetros que usó en el planificador (turno, días disponibles, materias por semestre...).
+
+### `alumno_materia`
+El estado de cada materia del plan para ese alumno:
+
+- `aprobada` (con `nota` opcional) o `cursando`. Las **pendientes no tienen fila**: son la ausencia de registro.
+- Si está cursando, `comision_id` indica en qué comisión. Así se puede mostrar cuántos alumnos cursan en cada comisión. Si al recargar la oferta esa comisión desaparece, queda en `NULL` (`ON DELETE SET NULL`) y el alumno sigue cursando.
+- Apunta a `materia` (del plan), no a `actividad`: lo que el alumno aprueba es una materia de su plan.
+
+> **Privacidad.** A diferencia de los datos de la universidad, estas tablas son privadas: tienen RLS activo **sin políticas**, así la API REST de Supabase (claves `anon` / `authenticated`) no puede leerlas ni escribirlas. Sólo accede la API de FastAPI, que se conecta con la cadena de conexión de Postgres.
+
+---
+
 ## Decisiones de diseño
 
 | Decisión | Motivo |
@@ -321,6 +361,7 @@ Los scripts están en `src/db/sql/` y se ejecutan en orden:
 | `02_claves.sql` | Claves primarias, únicas y foráneas. |
 | `03_indices.sql` | Índices de las FK y de búsqueda por nombre. |
 | `04_seguridad.sql` | Row Level Security (solo Supabase). |
+| `05_alumnos.sql` | Cuentas de alumnos y su progreso (privadas: RLS sin políticas). |
 
 ### Opción 1 · Desde Python (recomendada)
 
@@ -335,7 +376,7 @@ Los scripts están en `src/db/sql/` y se ejecutan en orden:
 
    ```bash
    pip install psycopg2-binary python-dotenv
-   python src/db/db.py            # crea todo
+   python src/db/db.py            # crea todo (01 → 05)
    python src/db/db.py --reset    # borra todo y lo vuelve a crear
    ```
 
@@ -343,7 +384,7 @@ Los scripts corren en **una sola transacción**: si alguno falla, no queda nada 
 
 ### Opción 2 · Desde el panel de Supabase
 
-Abrí **SQL Editor**, pegá el contenido de `01_tablas.sql` y ejecutalo. Repetí con `02`, `03` y `04`, en ese orden.
+Abrí **SQL Editor**, pegá el contenido de `01_tablas.sql` y ejecutalo. Repetí con `02`, `03`, `04` y `05`, en ese orden.
 
 ### PostgreSQL local (sin Supabase)
 

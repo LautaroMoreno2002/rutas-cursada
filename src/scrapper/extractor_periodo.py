@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import sys
 from urllib.parse import urljoin
 
@@ -16,6 +18,8 @@ URL_PERIODO = os.getenv("URL_PERIODO")
 PERIODO_PDF_FILENAME = os.getenv("PERIODO_PDF_FILENAME") or "data/periodo.pdf"
 PERIODO_EXCEL_FILENAME = os.getenv("PERIODO_EXCEL_FILENAME") or "data/periodo.xlsx"
 PERIODO_CSV_FILENAME = os.getenv("PERIODO_CSV_FILENAME") or "data/periodo.csv"
+# Año, semestre y URL del PDF descargado (los usa el importador de la oferta)
+PERIODO_META_FILENAME = os.getenv("PERIODO_META_FILENAME") or "data/periodo_meta.json"
 
 COLUMNAS = [
     "codigo_actividad",
@@ -62,6 +66,47 @@ def extraer_periodo(url_periodo):
         return None
 
 
+_ORDINALES = {"primer": 1, "primero": 1, "1er": 1, "1": 1, "segundo": 2, "2do": 2, "2": 2}
+
+
+def detectar_anio_semestre(texto):
+    """
+    Deduce (año, semestre) del título o de la URL del PDF. Ej:
+      ".../wp-content/uploads/2018/07/COMISIONES-DE-UN-PERIODO-2_2026-ANUAL_2026-...pdf" -> (2026, 2)
+      "Oferta 1° semestre 2026" -> (2026, 1)
+    La carpeta de WordPress (uploads/2018/07) no es el año del período, por eso se quita.
+    """
+    if not texto:
+        return None, None
+    t = re.sub(r"wp-content/uploads/\d{4}/\d{2}/", "", texto.lower())
+    m = re.search(r"periodo[-_ ]*([12])[-_ ]+(20\d{2})", t)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    anio = re.search(r"20\d{2}", t)
+    sem = re.search(r"(primer|primero|segundo|1er|2do|[12])\s*[°º]?\s*(?:semestre|cuatrimestre)", t)
+    return (int(anio.group()) if anio else None), (_ORDINALES.get(sem.group(1)) if sem else None)
+
+
+def guardar_meta(url_pdf, titulo=None):
+    anio, numero = detectar_anio_semestre(url_pdf)
+    if not anio:
+        anio, numero = detectar_anio_semestre(titulo)
+    crear_carpeta(PERIODO_META_FILENAME)
+    with open(PERIODO_META_FILENAME, "w", encoding="utf-8") as f:
+        json.dump({"anio": anio, "numero": numero, "url_pdf": url_pdf, "titulo": titulo}, f, ensure_ascii=False, indent=4)
+    return anio, numero
+
+
+def pdf_a_filas(ruta_pdf):
+    """Todas las filas de todas las tablas del PDF, sin modificarlas."""
+    filas = []
+    with pdfplumber.open(ruta_pdf) as pdf:
+        for pagina in pdf.pages:
+            for tabla in pagina.extract_tables():
+                filas.extend(tabla)
+    return filas
+
+
 def descargar_pdf(url_pdf, ruta_pdf):
     response = requests.get(url_pdf, timeout=60)
     response.raise_for_status()
@@ -72,14 +117,8 @@ def descargar_pdf(url_pdf, ruta_pdf):
 
 def convertir_pdf_a_xlsx(ruta_pdf):
     """Vuelca todas las filas de todas las tablas del PDF a un Excel, sin modificarlas."""
-    filas = []
-    with pdfplumber.open(ruta_pdf) as pdf:
-        for pagina in pdf.pages:
-            for tabla in pagina.extract_tables():
-                filas.extend(tabla)
-
     crear_carpeta(PERIODO_EXCEL_FILENAME)
-    pd.DataFrame(filas).to_excel(PERIODO_EXCEL_FILENAME, index=False)
+    pd.DataFrame(pdf_a_filas(ruta_pdf)).to_excel(PERIODO_EXCEL_FILENAME, index=False)
 
 
 def convertir_pdf_a_csv(ruta_pdf):
@@ -133,3 +172,9 @@ if __name__ == "__main__":
 
     convertir_pdf_a_xlsx(PERIODO_PDF_FILENAME)
     print(f"💾 Excel guardado en {PERIODO_EXCEL_FILENAME}")
+
+    anio, numero = guardar_meta(url_pdf)
+    if anio and numero:
+        print(f"📅 Semestre detectado: {numero}° de {anio} ({PERIODO_META_FILENAME})")
+    else:
+        print(f"⚠️  No se pudo detectar el semestre: completalo en {PERIODO_META_FILENAME} o pasalo al importar")
