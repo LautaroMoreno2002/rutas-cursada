@@ -8,3 +8,16 @@ soupsieve==2.8.1
 typing_extensions==4.15.0
 urllib3==2.6.2
 
+# Período (PDF -> Excel -> JSON)
+pandas==2.2.3
+pdfplumber==0.11.4
+openpyxl==3.1.5
+
+# API
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+email-validator==2.2.0
+
+# Tests
+pytest==8.3.4
+httpx==0.28.1
