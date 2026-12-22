@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rutas de Cursada · UNGS</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300749a'/%3E%3Cpath d='M9 22 L14 10 L18 18 L23 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/estilos.css">
+</head>
+<body>
+  <a class="saltar" href="#contenido">Saltar al contenido</a>
+
+  <header class="barra">
+    <a class="marca" href="#/">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 22 L14 10 L18 18 L23 10"/></svg>
+      <span><b>Rutas de Cursada</b><small>UNGS</small></span>
+    </a>
+    <button class="menu-btn" aria-label="Abrir menú" aria-expanded="false" aria-controls="nav">☰</button>
+    <nav id="nav" aria-label="Principal">
+      <a href="#/" data-ruta="inicio">Carreras</a>
+      <a href="#/avance" data-ruta="avance">Mi avance</a>
+      <a href="#/planificar" data-ruta="planificar">Planificar</a>
+      <a href="#/oferta" data-ruta="oferta">Oferta</a>
+      <a href="#/aulas" data-ruta="aulas">Aulas</a>
+      <a href="#/perfil" data-ruta="perfil" class="perfil-link">
+        <span class="avatar" aria-hidden="true">EJ</span><span>Mi perfil</span>
+      </a>
+    </nav>
+  </header>
+
+  <div class="aviso-maqueta" role="note">
+    <b>Maqueta.</b> Datos reales de la UNGS (planes y oferta del 2° semestre 2026) y caminos precalculados con la API.
+    Los botones que guardarían datos todavía no están conectados.
+  </div>
+
+  <main id="contenido" tabindex="-1"></main>
+
+  <footer class="pie">
+    <span>Datos: <a href="https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras" target="_blank" rel="noopener">ungs.edu.ar</a>
+      · oferta <span id="pie-periodo"></span></span>
+    <span>Proyecto académico, no oficial de la UNGS</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="datos/datos.js"></script>
+  <script src="js/datos.js"></script>
+  <script src="js/vistas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -92,6 +92,15 @@ Como resultado se obtendrá el archivo PDF descargado y un archivo Excel con los
 
 ---
 
+## Maqueta del front y Excel de ejemplo
+
+- `maqueta/`: maqueta navegable de la web, con datos reales de la UNGS. Se abre con doble clic en
+  `maqueta/index.html`. Ver [`maqueta/README.md`](maqueta/README.md).
+- `ejemplos-excel/`: caminos de cursada de ejemplo con el formato de la planilla de rutas, calculados con los planes y
+  la oferta real del 2° semestre 2026.
+
+---
+
 ## Archivos del proyecto
 
 El script `extractor-carreras.py` se encarga del scraping de las carreras y sus planes de estudio. El script `extractor-periodo.py` descarga el PDF del período académico y lo convierte a Excel. El archivo `requirements.txt` contiene las dependencias principales del proyecto y el archivo `.env` almacena la configuración del entorno.
