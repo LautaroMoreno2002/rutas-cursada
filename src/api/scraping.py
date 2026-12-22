@@ -131,15 +131,30 @@ def trabajo_carreras(filtro: str | None = None, url_carreras: str | None = None)
         raise ValueError(f"No se encontraron carreras{f' para {filtro!r}' if filtro else ''}")
     nuevas = mod.scrapear_carrera(listado)
 
-    # Se combinan con las existentes: se reemplazan las scrapeadas y se conservan las demás
+    # No se pisan datos buenos: una carrera que vino con error o sin plan de estudios
+    # conserva la versión anterior (si la había).
+    def valida(c):
+        return bool(c.get("plan_estudios")) and not str(c.get("titulo_oficial", "")).lower().startswith("error")
+
+    buenas = [c for c in nuevas if valida(c)]
+    fallidas = [c.get("carrera", "?") for c in nuevas if not valida(c)]
+    if not buenas:
+        raise ValueError(f"Ninguna carrera trajo plan de estudios ({len(nuevas)} intentadas): "
+                         "no se modificó carreras.json. ¿Cambió el HTML de la UNGS?")
+
     def combinar(actuales):
         por_id = {id_carrera(c): c for c in (actuales or [])}
-        for c in nuevas:
+        for c in buenas:
             por_id[id_carrera(c)] = c
+        for c in nuevas:  # las fallidas solo se agregan si no había nada antes
+            por_id.setdefault(id_carrera(c), c)
         return list(por_id.values())
 
     total = almacen.actualizar(config.CARRERAS_JSON, combinar, defecto=[])
-    return f"{len(nuevas)} carrera(s) actualizadas; {len(total)} en total en {config.CARRERAS_JSON.name}"
+    msg = f"{len(buenas)} carrera(s) actualizadas; {len(total)} en total en {config.CARRERAS_JSON.name}"
+    if fallidas:
+        msg += f". Sin cambios por error en: {', '.join(fallidas)}"
+    return msg
 
 
 _DESCARTE_PDF = ("mesa", "examen", "intensiv", "verano", "invierno")
@@ -175,15 +190,32 @@ def inferir_periodo(texto: str) -> tuple[int, int]:
     return (int(m.group(2)), int(m.group(1))) if m else (0, 0)
 
 
+def _sha256(ruta) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for bloque in iter(lambda: f.read(1 << 16), b""):
+            h.update(bloque)
+    return h.hexdigest()
+
+
+# Si la oferta nueva trae menos de esta fracción de actividades que la anterior, se
+# considera sospechosa (PDF incompleto o mal leído) y no se reemplaza, salvo forzar=True.
+MINIMO_RELATIVO = 0.5
+
+
 def trabajo_periodo(url_pdf: str | None = None, url_periodo: str | None = None,
-                    anio: int | None = None, semestre: int | None = None) -> str:
+                    anio: int | None = None, semestre: int | None = None, forzar: bool = False) -> str:
     ext = cargar_script("extractor-periodo")
     lector = cargar_script("leer-periodo")
     pdf = config.DATA_DIR / "periodo.pdf"
     xlsx = config.DATA_DIR / "periodo.xlsx"
-    # Rutas absolutas para que los scripts escriban en src/data aunque la API corra desde otra carpeta
+    temporal = config.DATA_DIR / "periodo_con_materias.nuevo.json"
+    # Rutas absolutas para que los scripts escriban en src/data aunque la API corra desde otra carpeta.
+    # leer-periodo.py escribe primero en un temporal: periodo_con_materias.json solo se
+    # reemplaza si el resultado es válido.
     ext.PERIODO_EXCEL_FILENAME = lector.PERIODO_EXCEL_FILENAME = str(xlsx)
-    lector.PERIODO_CON_MATERIAS_FILENAME = str(config.PERIODO_JSON)
+    lector.PERIODO_CON_MATERIAS_FILENAME = str(temporal)
 
     if not url_pdf:
         pagina = url_periodo or ext.URL_PERIODO
@@ -193,13 +225,35 @@ def trabajo_periodo(url_pdf: str | None = None, url_periodo: str | None = None,
         if not url_pdf:
             raise ValueError("No se encontró el PDF de la oferta en la página. Pasalo con url_pdf.")
     print(f"📄 Usando {url_pdf}")
+    os.makedirs(config.DATA_DIR, exist_ok=True)
     ext.descargar_pdf(url_pdf, str(pdf))
+    if not pdf.exists() or pdf.stat().st_size == 0:
+        raise ValueError(f"No se pudo descargar el PDF: {url_pdf}")
+
+    meta_anterior = almacen.leer(config.PERIODO_META_JSON, {}) or {}
+    huella = _sha256(pdf)
+    if not forzar and huella == meta_anterior.get("sha256") and config.PERIODO_JSON.exists():
+        return "El PDF no cambió desde la última vez: no se reprocesó (usá forzar=true para hacerlo igual)"
+
     ext.convertir_pdf_a_xlsx(str(pdf))
-    os.makedirs(config.PERIODO_JSON.parent, exist_ok=True)
+    if temporal.exists():
+        temporal.unlink()
     lector.leer_periodo()
+    nuevas = almacen.leer(temporal, []) or []
+    anteriores = almacen.leer(config.PERIODO_JSON, []) or []
+    try:
+        if not nuevas:
+            raise ValueError("El PDF no produjo ninguna actividad: se conserva la oferta anterior")
+        if not forzar and anteriores and len(nuevas) < MINIMO_RELATIVO * len(anteriores):
+            raise ValueError(f"La oferta nueva tiene {len(nuevas)} actividades contra {len(anteriores)} de la "
+                             "anterior: parece incompleta y no se reemplazó (usá forzar=true si es correcta)")
+        os.replace(temporal, config.PERIODO_JSON)
+    finally:
+        if temporal.exists():
+            temporal.unlink()
 
     a, s = inferir_periodo(url_pdf)
-    meta = {"anio": anio or a or None, "semestre": semestre or s or None, "url_pdf": url_pdf, "actualizado_en": _ahora()}
+    meta = {"anio": anio or a or None, "semestre": semestre or s or None, "url_pdf": url_pdf,
+            "sha256": huella, "actualizado_en": _ahora()}
     almacen.escribir(config.PERIODO_META_JSON, meta)
-    n = len(almacen.leer(config.PERIODO_JSON, []) or [])
-    return f"{n} actividades guardadas en {config.PERIODO_JSON.name} (período {meta['anio']}-{meta['semestre']})"
+    return f"{len(nuevas)} actividades guardadas en {config.PERIODO_JSON.name} (período {meta['anio']}-{meta['semestre']})"

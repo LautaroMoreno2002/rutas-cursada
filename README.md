@@ -163,8 +163,8 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
-| POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`) |
-| POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` opcional) |
+| POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
+| POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
 | GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
 
 En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
@@ -203,9 +203,16 @@ de 1, 2… semestres), más una hoja *Resumen*.
 
 ### Scraping desde la API
 
+Los endpoints que disparan el scraping están protegidos, porque tardan varios minutos y le pegan al sitio de la UNGS.
+Definí `ADMIN_TOKEN` en el `.env` y mandalo en el header `X-Admin-Token`. Si `ADMIN_TOKEN` no está definido, responden
+503. Consultar el estado (`GET /scraping/estado`) es libre.
+
 ```bash
-curl -X POST localhost:8000/scraping/carreras -H "Content-Type: application/json" -d '{"filtro": "sistemas"}'
-curl -X POST localhost:8000/scraping/periodo  -H "Content-Type: application/json" \
+# generar un token:  python -c "import secrets; print(secrets.token_urlsafe(32))"
+curl -X POST localhost:8000/scraping/carreras -H "X-Admin-Token: $ADMIN_TOKEN" \
+     -H "Content-Type: application/json" -d '{"filtro": "sistemas"}'
+curl -X POST localhost:8000/scraping/periodo -H "X-Admin-Token: $ADMIN_TOKEN" \
+     -H "Content-Type: application/json" \
      -d '{"url_pdf": "https://www.ungs.edu.ar/wp-content/uploads/2026/07/Oferta-Academica-2-2026-v03.pdf"}'
 curl localhost:8000/scraping/estado
 ```
@@ -213,6 +220,14 @@ curl localhost:8000/scraping/estado
 Los scripts se ejecutan tal cual (se importan desde `src/scrapper`). Si `extractor-periodo.py` no encuentra el PDF en
 el primer `<h2>` de la página, la API busca un PDF de oferta semestral (descarta intensivos y mesas de examen); también
 se le puede pasar `url_pdf`. El año y semestre se toman del nombre del PDF (`Oferta-Academica-2-2026` → 2° semestre 2026).
+
+**Nunca se pisan datos buenos con datos rotos:**
+- Carreras: si una carrera vuelve con error o sin plan de estudios (por ejemplo, porque cambió el HTML), se conserva la
+  versión anterior. Si ninguna trae plan, `carreras.json` no se toca.
+- Período: `leer-periodo.py` escribe en un archivo temporal y `periodo_con_materias.json` se reemplaza solo si la oferta
+  nueva tiene actividades y no es mucho más chica que la anterior (menos de la mitad se considera incompleta).
+- Si el PDF es el mismo que la vez anterior (se compara su hash SHA-256), no se reprocesa.
+- `"forzar": true` saltea estos dos últimos controles cuando sabés que el cambio es correcto.
 
 ### Tests
 

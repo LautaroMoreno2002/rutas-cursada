@@ -8,7 +8,9 @@ Documentación interactiva: http://localhost:8000/docs
 """
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException, Query, Response, status
+import secrets
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -429,6 +431,15 @@ def planificar_excel(carrera_id: str, pedido: PedidoPlan,
 # ------------------------------------------------------------------ #
 # Scraping
 # ------------------------------------------------------------------ #
+def requiere_admin(x_admin_token: str | None = Header(None, description="Valor de ADMIN_TOKEN del .env")):
+    """Protege los endpoints que disparan el scraping (son lentos y le pegan al sitio de la UNGS)."""
+    esperado = config.admin_token()
+    if not esperado:
+        raise HTTPException(503, "Scraping deshabilitado: definí ADMIN_TOKEN en el .env para usarlo")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, esperado):
+        raise HTTPException(401, "Falta el header X-Admin-Token o es incorrecto")
+
+
 class PedidoScrapingCarreras(BaseModel):
     filtro: str | None = Field(None, description="Solo carreras cuyo nombre o URL contenga este texto (ej. sistemas)")
     url_carreras: str | None = Field(None, description="Por defecto URL_CARRERAS del .env")
@@ -439,10 +450,11 @@ class PedidoScrapingPeriodo(BaseModel):
     url_periodo: str | None = None
     anio: int | None = Field(None, ge=2000, le=2100)
     semestre: int | None = Field(None, ge=1, le=2)
+    forzar: bool = Field(False, description="Reprocesar aunque el PDF no haya cambiado o la oferta parezca incompleta")
 
 
-@app.post("/scraping/carreras", tags=["Scraping"], status_code=202,
-          summary="Ejecuta extractor-carreras.py en segundo plano")
+@app.post("/scraping/carreras", tags=["Scraping"], status_code=202, dependencies=[Depends(requiere_admin)],
+          summary="Ejecuta extractor-carreras.py en segundo plano (requiere X-Admin-Token)")
 def scrapear_carreras(p: PedidoScrapingCarreras | None = None):
     p = p or PedidoScrapingCarreras()
     if not scraping.lanzar("carreras", scraping.trabajo_carreras, p.filtro, p.url_carreras):
@@ -450,11 +462,11 @@ def scrapear_carreras(p: PedidoScrapingCarreras | None = None):
     return {"mensaje": "Scraping de carreras iniciado", "estado": "/scraping/estado"}
 
 
-@app.post("/scraping/periodo", tags=["Scraping"], status_code=202,
-          summary="Ejecuta extractor-periodo.py y leer-periodo.py en segundo plano")
+@app.post("/scraping/periodo", tags=["Scraping"], status_code=202, dependencies=[Depends(requiere_admin)],
+          summary="Ejecuta extractor-periodo.py y leer-periodo.py en segundo plano (requiere X-Admin-Token)")
 def scrapear_periodo(p: PedidoScrapingPeriodo | None = None):
     p = p or PedidoScrapingPeriodo()
-    if not scraping.lanzar("periodo", scraping.trabajo_periodo, p.url_pdf, p.url_periodo, p.anio, p.semestre):
+    if not scraping.lanzar("periodo", scraping.trabajo_periodo, p.url_pdf, p.url_periodo, p.anio, p.semestre, p.forzar):
         raise HTTPException(409, "Ya hay un scraping del período en curso")
     return {"mensaje": "Scraping del período iniciado", "estado": "/scraping/estado"}
 

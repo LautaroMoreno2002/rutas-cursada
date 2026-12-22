@@ -32,3 +32,8 @@ RESENAS_JSON = DATA_DIR / "resenas.json"
 SCRAPING_ESTADO_JSON = DATA_DIR / "scraping_estado.json"
 
 SCRAPPER_DIR = SRC / "scrapper"
+
+# Token para los endpoints de administración (scraping). Si no está definido, esos
+# endpoints responden 503: así nunca quedan abiertos por olvido.
+def admin_token() -> str:
+    return os.getenv("ADMIN_TOKEN", "")
