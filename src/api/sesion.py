@@ -23,6 +23,7 @@ from db import db, tablas as t
 
 DIAS_SESION = 30
 MINUTOS_CODIGO = 15
+CODIGOS_POR_DIA = 5          # por cuenta
 MAX_INTENTOS, MINUTOS_ESPERA = 10, 15
 LETRAS_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # sin las que se confunden: 0 y O, 1, I y L
 _bearer = HTTPBearer(auto_error=False, description="Token que devuelven /auth/registro y /auth/login")
@@ -87,13 +88,15 @@ def abrir(uid: str) -> str:
 
 def nuevo_codigo(uid: str) -> str | None:
     """Código para recuperar la contraseña. Se guarda cifrado, sirve una vez y vence en minutos.
-    None si el anterior tiene menos de un minuto, para no llenar de emails la casilla."""
+    None si el anterior tiene menos de un minuto o ya pidió varios en el día, para no llenar de emails la casilla."""
     codigo, ahora = "".join(secrets.choice(LETRAS_CODIGO) for _ in range(8)), datetime.now(timezone.utc)
     cifrado, creado = cifrar(codigo), []
 
     def aplicar(u):
-        if (u.get("recuperar") or {}).get("pedido", "") < (ahora - timedelta(minutes=1)).isoformat():
-            u["recuperar"] = {"codigo": cifrado, "pedido": ahora.isoformat(),
+        dia, minuto = ((ahora - timedelta(**t)).isoformat() for t in ({"days": 1}, {"minutes": 1}))
+        pedidos = [p for p in (u.get("recuperar") or {}).get("pedidos", []) if p > dia]
+        if len(pedidos) < CODIGOS_POR_DIA and max(pedidos, default="") < minuto:
+            u["recuperar"] = {"codigo": cifrado, "pedidos": [*pedidos, ahora.isoformat()],
                               "vence": (ahora + timedelta(minutes=MINUTOS_CODIGO)).isoformat()}
             creado.append(codigo)
 

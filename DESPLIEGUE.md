@@ -51,6 +51,7 @@ nuevo sin problema. Si el puerto está ocupado, avisa: `PUERTO=8010 bash desplie
 |---|---|
 | Actualizar a la última versión | `bash despliegue/actualizar.sh` |
 | Ver qué pasa | `journalctl -u rutas-cursada -n 50 --no-pager` |
+| Configurar los emails | `bash despliegue/correo.sh` |
 | Ver qué hay en la base | `.venv/bin/python src/db/db.py` |
 | Hacer un respaldo | `bash despliegue/respaldo.sh` |
 | Aplicar cambios del `.env` | `sudo systemctl restart rutas-cursada` |
@@ -101,7 +102,7 @@ Viaja por SSH, así que no hay que abrir el puerto 3306 en el firewall.
 2. En Render: **New > Blueprint**, elegir el repo y pegar esa dirección en `DATABASE_URL`. Lo demás sale de `render.yaml`.
 
 No dejes `DATABASE_URL` vacía: el plan gratis borra los archivos en cada reinicio, y con ellos las cuentas. En ese plan la web se
-duerme sin visitas y la primera carga tarda. Además no permite enviar emails por SMTP.
+duerme sin visitas y la primera carga tarda. Además bloquea los puertos 465 y 587, los que usa el envío de emails.
 
 ## En Vercel
 
@@ -110,6 +111,30 @@ duerme sin visitas y la primera carga tarda. Además no permite enviar emails po
 
 La oferta no se puede actualizar desde el servidor (los procesos largos se cortan): ver la sección siguiente.
 
+## Emails
+
+"Olvidé mi contraseña" manda un código por email. Para activarlo hace falta una cuenta en un servicio de envío:
+
+- **[Resend](https://resend.com), si tenés un dominio.** Los mensajes salen de tu dominio. El plan gratis manda 100 por día.
+  1. Crear la cuenta y, en **Domains > Add Domain**, agregar el dominio.
+  2. Cargar en el DNS del dominio los registros que muestra. Si el DNS está en Vercel, **Auto Configure** los carga solo.
+  3. Cuando figure como verificado, en **API Keys** crear una con permiso **Sending access**. Se muestra una sola vez.
+- **Gmail, sin dominio.** Quien recibe el código ve tu dirección: conviene una cuenta aparte para la web.
+  1. Activar la verificación en dos pasos de esa cuenta.
+  2. Crear una [contraseña de aplicación](https://myaccount.google.com/apppasswords): son 16 letras.
+
+Después, en el servidor, desde `~/rutas-cursada`:
+
+```bash
+bash despliegue/correo.sh
+```
+
+Pregunta los datos, manda una prueba y, solo si salió bien, los guarda en `.env` y reinicia. Si falla dice el motivo y no cambia
+nada. En una PC es lo mismo con `python src/api/correo.py`; en Vercel o Render, los `SMTP_*` se cargan en el panel.
+
+Para probar de nuevo más adelante, `bash despliegue/correo.sh prueba tu@email.com`. Si alguien dice que no le llegó, el resultado
+de cada envío está en `journalctl -u rutas-cursada -n 50 --no-pager`.
+
 ## Configuración
 
 Va en `.env` (PC y VPS) o en el panel del hosting. Ninguna es obligatoria en una PC. Están explicadas en `.env.example`.
@@ -117,7 +142,7 @@ Va en `.env` (PC y VPS) o en el panel del hosting. Ninguna es obligatoria en una
 | Variable | Para qué |
 |---|---|
 | `DATABASE_URL` | Qué base usar |
-| `SMTP_HOST`, `SMTP_USUARIO`, `SMTP_CLAVE` | Mandar el código de "Olvidé mi contraseña". Sin esto, el código queda en el registro del servidor |
+| `SMTP_HOST`, `SMTP_PUERTO`, `SMTP_USUARIO`, `SMTP_CLAVE`, `SMTP_REMITENTE` | Mandar el código de "Olvidé mi contraseña" (ver "Emails"). Sin esto, el código queda en el registro del servidor |
 | `ADMIN_TOKEN` | Clave para actualizar la oferta y las carreras por la API |
 | `CORS_ORIGENES` | Solo si la web se publica en otra dirección que la API |
 

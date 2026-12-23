@@ -194,8 +194,8 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
 sal propia; del token solo se guarda el hash. Después de 10 contraseñas equivocadas, esa cuenta espera 15 minutos.
 
-Para que los códigos lleguen por email hay que completar los `SMTP_*` del `.env` (ver `.env.example`). Sin eso, el
-código aparece en la terminal de la API.
+El código para recuperar la contraseña llega por email, vence a los 15 minutos y se pueden pedir 5 por día. Para activarlo,
+`python src/api/correo.py` (ver "Emails" en [`DESPLIEGUE.md`](DESPLIEGUE.md)). Sin eso, el código aparece en la terminal de la API.
 
 En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
 
