@@ -33,21 +33,27 @@ function franjasDeTurnos(turnos, dias) {
   return dias.flatMap((dia) => (dia === 6 ? [{ desde: "07:00", hasta: "23:00" }] : juntas).map((f) => ({ dia, ...f })));
 }
 
+const nombrePeriodo = ({ anio, semestre }) => `${semestre}° semestre ${anio}`;
+/** Fechas para recibirse: desde que se empieza (o desde el período vigente, si es antes) y hasta 12 años después de este. */
+function opcionesMeta(inicio, periodo, elegida) {
+  const n = (s) => s.anio * 2 + s.semestre, fechas = [];
+  for (let s = n(inicio) < n(periodo) ? inicio : periodo; n(s) < n(periodo) + 24; s = semestreSiguiente(s)) fechas.push(s);
+  return `<option value="">Lo antes posible</option>${fechas.map((f) => { const v = `${f.anio}-${f.semestre}`;
+    return `<option value="${v}" ${v === elegida ? "selected" : ""}>${nombrePeriodo(f)}</option>`; }).join("")}`;
+}
+
 /** Campos de horario y carga. Se usan en el registro, en Configuración y en Planificar.
- *  Con `periodo` se suman los que ajustan el camino: horas, prioridad y fecha para recibirse. */
+ *  Con `periodo`, el vigente, se suman los que ajustan el camino: horas, prioridad y fecha para recibirse. */
 function camposPreferencias(p = {}, periodo = null) {
   // en la API, sin turnos o días elegidos significa "todos" (o noche, si trabaja)
   const turnos = p.turnos?.length ? p.turnos : p.trabaja ? ["noche"] : TURNOS.map(([k]) => k);
   const dias = p.dias?.length ? p.dias : [1, 2, 3, 4, 5, 6];
   const max = p.max_materias || 3, franjas = p.horarios || [], exacto = franjas.length > 0;
-  const fechas = [];
-  for (let s = periodo; s && fechas.length < 24; s = semestreSiguiente(s)) fechas.push(s);
   const opcion = (v, t, elegida) => `<option value="${v}" ${elegida ? "selected" : ""}>${t}</option>`;
   return `
     <div>
-    ${periodo ? `<label class="campo"><span>Quiero terminar, como mucho, en</span><select name="meta">${opcion("", "Lo antes posible")}
-      ${fechas.map((f) => opcion(`${f.anio}-${f.semestre}`, `${f.semestre}° semestre ${f.anio}`,
-        f.anio === p.terminar_anio && f.semestre === (p.terminar_semestre || 2))).join("")}</select></label>` : ""}
+    ${periodo ? `<label class="campo"><span>Quiero terminar, como mucho, en</span><select name="meta">${
+      opcionesMeta(p.inicio_anio ? { anio: p.inicio_anio, semestre: p.inicio_semestre } : periodo, periodo, p.terminar_anio && `${p.terminar_anio}-${p.terminar_semestre || 2}`)}</select></label>` : ""}
     <label class="campo"><span>Materias por semestre: <output name="out-max">${max}</output></span>
       <input type="range" min="1" max="8" value="${max}" name="max"></label>
     ${periodo ? `<label class="campo"><span>Máximo de horas por semana</span>
@@ -104,19 +110,22 @@ function leerPreferencias(form) {
   return res;
 }
 
-/** Semestre y año en que se empieza, desde el período de la oferta y hasta 10 años después. */
+/** Semestre y año en que se empieza. Puede ser anterior al período vigente: los horarios son siempre los de ese. */
 const camposInicio = ({ anio, semestre }) => `
   <fieldset class="campo"><legend>Empiezo en</legend><div class="dos-campos">
     <select name="inicio_semestre" aria-label="Semestre">${[1, 2].map((s) =>
       `<option value="${s}" ${s === semestre ? "selected" : ""}>${s}° semestre</option>`).join("")}</select>
-    <input type="number" name="inicio_anio" aria-label="Año" min="${anio}" max="${anio + 10}" step="1" value="${anio}" required></div></fieldset>`;
-/** Si la combinación ya pasó, ajusta el otro campo: el 1° de este año pasa al que viene, y este año vuelve al 2°. */
-function montarInicio(form, { anio, semestre }) {
-  const paso = () => +form.inicio_anio.value === anio && +form.inicio_semestre.value < semestre;
-  form.inicio_semestre.addEventListener("change", () => { if (paso()) form.inicio_anio.value = anio + 1; });
-  form.inicio_anio.addEventListener("input", () => { if (paso()) form.inicio_semestre.value = semestre; });
+    <input type="number" name="inicio_anio" aria-label="Año" min="2000" max="${anio + 10}" step="1" value="${anio}" required></div></fieldset>`;
+function leerInicio(form, periodo) {
+  const anio = +form.inicio_anio.value, semestre = +form.inicio_semestre.value;
+  return { inicio_anio: anio, inicio_semestre: semestre, desde_antes: anio * 2 + semestre < periodo.anio * 2 + periodo.semestre };
 }
-const leerInicio = (form) => ({ inicio_anio: +form.inicio_anio.value, inicio_semestre: +form.inicio_semestre.value });
+/** Si cambia el inicio, cambian las fechas posibles para recibirse. */
+function montarInicio(form, periodo) {
+  const alCambiar = () => form.inicio_anio.checkValidity() && (form.meta.innerHTML =
+    opcionesMeta({ anio: +form.inicio_anio.value, semestre: +form.inicio_semestre.value }, periodo, form.meta.value));
+  [form.inicio_anio, form.inicio_semestre].forEach((x) => x.addEventListener("input", alCambiar));
+}
 
 const normalizar = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 /** Filtra los [data-nombre] de `lista` con lo que se escribe en `input`. */
@@ -316,7 +325,7 @@ const SECCIONES_CONFIG = [["materias", "Materias cursadas"], ["carreras", "Mis c
 
 Vistas.configuracion = (seccion, cuerpo) => `
   <div class="cabecera"><div><h1>Configuración</h1></div></div>
-  <div class="pestanas">${SECCIONES_CONFIG.map(([k, t]) =>
+  <div class="pestanas">${[...SECCIONES_CONFIG, ...(Estado.usuario.admin ? [["periodos", "Períodos"]] : [])].map(([k, t]) =>
     `<a href="#/configuracion/${k}" ${k === seccion ? 'aria-current="page"' : ""}>${t}</a>`).join("")}</div>
   ${cuerpo}`;
 
@@ -362,6 +371,29 @@ Vistas.configHorarios = (u, periodo) => `
     <div class="dos-columnas">${camposPreferencias(u.preferencias, periodo)}</div>
     ${guardarConEnter}</form>`;
 
+/** Solo para quien administra. `imp`: la última importación, si hubo. */
+Vistas.configPeriodos = (periodos, imp) => `
+  <div class="dos-columnas"><div class="tarjeta pad"><h2>Períodos guardados</h2>
+    <p class="suave parrafo">Todas las rutas se arman con los horarios del vigente. Los otros se pueden consultar en <a href="#/oferta">Oferta</a>.</p>
+    ${periodos.length ? `<ul class="lista-carreras">${periodos.map((p, i) => `<li><span><b>${nombrePeriodo(p)}</b><br>
+      <small class="tenue">${p.actividades} actividades${p.url_pdf ? ` · <a href="${esc(p.url_pdf)}" target="_blank" rel="noopener">PDF ↗</a>` : ""}</small></span>
+      ${p.vigente ? `<span class="chip ok">Vigente</span>`
+        : `<button type="button" class="btn chico" data-vigente="${i}" aria-label="Usar el ${nombrePeriodo(p)} como vigente">Usar como vigente</button>`}</li>`).join("")}</ul>`
+      : `<p>Todavía no hay ninguno.</p>`}</div>
+  <form id="form-importar" class="tarjeta pad"><h2>Importar horarios</h2>
+    <p class="suave parrafo">Lee el PDF de la oferta académica. Si ese período ya estaba, lo reemplaza. Uno más nuevo que el vigente pasa a ser el vigente.</p>
+    <label class="campo"><span>Dirección del PDF</span>
+      <input type="url" name="url" maxlength="500" placeholder="Vacío: lo busca en la página de la UNGS"></label>
+    <fieldset class="campo"><legend>Período</legend><div class="dos-campos">
+      <select name="semestre" aria-label="Semestre"><option value="">Según el PDF</option><option value="1">1° semestre</option><option value="2">2° semestre</option></select>
+      <input type="number" name="anio" aria-label="Año" min="2000" max="2100" step="1" placeholder="Según el PDF"></div></fieldset>
+    <label class="interruptor"><input type="checkbox" name="forzar"> Forzar: guardar aunque parezca incompleto o ya esté importado</label>
+    ${errorForm}<button type="submit" class="btn primario" ${imp?.estado === "en_curso" ? "disabled" : ""}>Importar</button>
+    <div role="status" style="margin-top:14px">${!imp ? "" : imp.estado === "en_curso" ? cargando("Importando. Puede tardar unos minutos…")
+      : `<div class="nota ${imp.estado === "ok" ? "ok" : "error"}"><span>${imp.estado === "ok" ? "✓" : "⚠"}</span><span><b>Última importación${
+        imp.fin ? `, ${new Date(imp.fin).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hourCycle: "h23" })}` : ""}.</b> ${esc(imp.mensaje)}</span></div>`}</div>
+  </form></div>`;
+
 /* ============================================================ ayuda */
 const AYUDA = [
   ["¿Qué materias marco como cursadas?", `Las que regularizaste (4 o más, aunque te falte el final) y las aprobadas. Con la correlativa
@@ -387,8 +419,8 @@ const AYUDA = [
     esperás un año. Con las semestrales primero, el camino suele ser más largo.`],
   ["¿Por qué una materia anual no aparece este semestre?", `La inscripción a las anuales abre solo en el 1° semestre. Por ejemplo, el Taller de Tesina de Sistemas:
     se empieza en el 1° semestre, los jueves a la noche, y sigue en el 2°.`],
-  ["¿Qué quiere decir \"Horario estimado\"?", `La UNGS publica la oferta de un semestre por vez. Para los que siguen usamos esos mismos horarios como referencia,
-    y pueden cambiar.`],
+  ["¿Qué quiere decir \"Horario estimado\"?", `La UNGS publica la oferta de un semestre por vez. Las rutas se arman siempre con los horarios del período vigente, aunque
+    empieces a calcular desde un año anterior. En los otros semestres son una referencia y pueden cambiar.`],
   ["¿Por qué hay materias sin ubicar?", `Porque ninguna comisión entra en tus turnos y días. Probá sumar un turno, un día o los sábados.`],
   ["Me olvidé la contraseña", `Al ingresar, tocá "Olvidé mi contraseña": te mandamos por email un código para elegir otra. Vence a los 15 minutos.
     Si la sabés y la querés cambiar, está en <a href="#/cuenta">Mi cuenta</a>.`],

@@ -63,7 +63,7 @@ def _bloque(ws, fila: int, semestre: dict) -> int:
     c.font, c.alignment = _f(18), CENTRO
     c.fill = PatternFill("solid", fgColor="FFFFFFFF")
     if semestre.get("fuente_oferta") != "real":
-        nota = {"estimada": "Horarios estimados con la última oferta publicada de este semestre",
+        nota = {"estimada": "Horarios estimados con los del período vigente",
                 "sin_datos": "Sin oferta publicada: horarios a confirmar"}.get(semestre.get("fuente_oferta"), "")
         n = ws.cell(fila, 9, nota)
         n.font = Font(name=FUENTE, size=10, italic=True, color="FF7F7F7F")

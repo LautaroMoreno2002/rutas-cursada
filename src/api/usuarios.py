@@ -1,15 +1,26 @@
 """Datos del estudiante: su cuenta, sesiones, materias y rutas, y las reseñas de aulas y comisiones.
 
 El resto de la API trabaja con un dict por usuario. Acá se arma a partir de las tablas y, después de
-un cambio, se guarda solo lo que cambió (ver `modificar`)."""
+un cambio, se guarda solo lo que cambió (ver `modificar`).
+
+Una sola cuenta administra los períodos (importar horarios y elegir el vigente). Se indica desde la raíz del repo, con la
+cuenta ya creada en la web:
+
+    python src/api/usuarios.py admin yo@mail.com
+"""
 from __future__ import annotations
 
 import copy
 import json
+import sys
 import threading
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated, Literal
+
+if __name__ == "__main__":      # python src/api/usuarios.py
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
@@ -218,6 +229,16 @@ def borrar(uid: str) -> bool:
         return bool(con.execute(delete(t.usuario).where(t.usuario.c.id == uid)).rowcount)
 
 
+def poner_admin(email: str) -> bool:
+    """Esa cuenta, y ninguna otra, pasa a administrar. False si no existe."""
+    with db.escribir() as con:
+        uid = con.execute(select(t.usuario.c.id).where(t.usuario.c.email == email.strip().lower())).scalar()
+        if uid:
+            con.execute(update(t.usuario).where(t.usuario.c.admin.is_not(None)).values(admin=None))
+            con.execute(update(t.usuario).where(t.usuario.c.id == uid).values(admin=True))
+    return bool(uid)
+
+
 def cursadas(u: dict) -> set[str]:
     """Regularizadas o aprobadas: con cualquiera de las dos se puede cursar la siguiente.
     Se guardan por materia, así una materia compartida por dos carreras se informa una sola vez."""
@@ -323,3 +344,11 @@ def importar_json() -> int:
         if not datos.leer_dato("json_importado"):       # si no, lo hizo otro proceso a la vez
             raise
     return n
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] != ["admin"] or len(sys.argv) != 3:
+        sys.exit(__doc__)
+    if not poner_admin(sys.argv[2]):
+        sys.exit(f"No hay una cuenta con el email {sys.argv[2]}: primero registrala en la web")
+    print(f"Listo: ahora solo {sys.argv[2]} administra los períodos. En la web: Configuración > Períodos")

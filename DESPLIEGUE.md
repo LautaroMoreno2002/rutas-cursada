@@ -109,7 +109,7 @@ duerme sin visitas y la primera carga tarda. Además bloquea los puertos 465 y 5
 1. Crear la base en Neon, igual que arriba.
 2. En Vercel: **Add New > Project**, elegir el repo y, en **Environment Variables**, cargar `DATABASE_URL`. Después, **Deploy**.
 
-La oferta no se puede actualizar desde el servidor (los procesos largos se cortan): ver la sección siguiente.
+La oferta no se puede importar desde el servidor (los procesos largos se cortan): ver "Actualizar la oferta cada semestre".
 
 ## Emails
 
@@ -143,17 +143,31 @@ Va en `.env` (PC y VPS) o en el panel del hosting. Ninguna es obligatoria en una
 |---|---|
 | `DATABASE_URL` | Qué base usar |
 | `SMTP_HOST`, `SMTP_PUERTO`, `SMTP_USUARIO`, `SMTP_CLAVE`, `SMTP_REMITENTE` | Mandar el código de "Olvidé mi contraseña" (ver "Emails"). Sin esto, el código queda en el registro del servidor |
-| `ADMIN_TOKEN` | Clave para actualizar la oferta y las carreras por la API |
+| `ADMIN_TOKEN` | Clave para importar horarios y carreras con la API, sin una cuenta. En la web no hace falta |
 | `CORS_ORIGENES` | Solo si la web se publica en otra dirección que la API |
 
 ## Actualizar la oferta cada semestre
 
-Se hace en tu PC y se publica con git, así sirve para cualquier hosting:
+Se hace en la web, con la única cuenta que administra. Se prepara una sola vez, desde `~/rutas-cursada` y con la cuenta ya creada:
 
-1. Con `python -m pip install -r requirements-dev.txt` instalado, correr desde `src/` `python scrapper/extractor-periodo.py` y
-   `python scrapper/leer-periodo.py`, con un `.env` copiado de `.env.example`.
-2. Poner el año y el semestre en `src/data/periodo_meta.json`.
-3. Subir los cambios de `src/data` y actualizar el servidor. Al arrancar carga los archivos que cambiaron; las cuentas no se tocan.
+```bash
+.venv/bin/python src/api/usuarios.py admin tu@email.com
+```
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+El segundo instala lo que lee el PDF. Importar usa unos 400 MB de memoria: si el servidor tiene 1 GB o menos, conviene agregarle swap.
+
+Después, en **Configuración > Períodos**, pegar la dirección del PDF de la oferta académica e **Importar**. El que es más nuevo pasa a
+ser el vigente y los anteriores quedan guardados. Ahí mismo se elige otro como vigente.
+
+**En Vercel o Render** no se puede importar desde el servidor. Se hace en tu PC, con el `DATABASE_URL` de esa base en el `.env`:
+`python iniciar.py` y los mismos pasos.
+
+Los archivos de `src/data` son los horarios con los que arranca una base nueva. Para cambiarlos: primero el año y el semestre en
+`periodo_meta.json`, y después `extractor-periodo.py` y `leer-periodo.py` (ver el README).
 
 ## Mudarse o restaurar un respaldo
 
