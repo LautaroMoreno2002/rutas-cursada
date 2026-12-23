@@ -226,6 +226,17 @@ input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
   padding: 10px 16px; border-radius: 10px; z-index: 60; box-shadow: var(--sombra); width: max-content; max-width: 90vw;
   opacity: 0; visibility: hidden; translate: 0 16px; transition: opacity .25s, translate .25s, visibility .25s;
 }
+/* abajo de la pantalla en lo que se edita; al llegar al final queda arriba del pie */
+.barra-guardar {
+  position: sticky; bottom: 0; z-index: 15; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 8px; padding: 10px var(--borde);
+  background: var(--tarjeta); border-top: 1px solid var(--linea);
+}
+.barra-guardar p { flex: 1 1 90px; color: var(--suave); }
+.barra-guardar:is(.pendiente, .error) p { color: var(--tinta); font-weight: 600; }
+.barra-guardar.pendiente { background: var(--alerta-bg); border-top-color: var(--alerta); }
+.barra-guardar.error { background: var(--error-bg); border-top-color: var(--error); }
+.barra-guardar:not(.oculto) ~ .toast { bottom: 76px; }
 .toast.visible { opacity: 1; visibility: visible; translate: 0; }
 
 /* ---------- inicio ---------- */
@@ -267,7 +278,7 @@ input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
 /* ---------- árbol ---------- */
 .avance-layout { display: grid; grid-template-columns: 300px 1fr; gap: 18px; align-items: start; }
 @media (max-width: 960px) { .avance-layout { grid-template-columns: 1fr; } }
-.panel-avance { position: sticky; top: 76px; max-height: calc(100vh - 92px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.panel-avance { position: sticky; top: 76px; max-height: calc(100vh - 152px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .cifra { font-size: 40px; font-weight: 800; letter-spacing: -.02em; }
 .leyenda { display: flex; flex-wrap: wrap; gap: 6px; }
 .arbol-env { overflow: auto; max-height: 76vh; }
@@ -436,6 +447,8 @@ dialog h2 { margin-bottom: 16px; }
   .filtros .campo:first-child { flex-basis: 100%; }
   .pestanas a { padding: 10px 9px; }
   .camino-tab { flex: 1 1 100%; }
+  .barra-guardar.error p { flex-basis: 100%; }
+  .barra-guardar:not(.oculto) ~ .toast { top: 70px; bottom: auto; }      /* arriba, para no tapar los botones */
   input:not([type=checkbox], [type=radio], [type=range]), select { font-size: 16px; }   /* evita el zoom de iOS */
 
   /* cada fila de la tabla pasa a ser un bloque, con el nombre de la columna adelante */
@@ -451,6 +464,7 @@ dialog h2 { margin-bottom: 16px; }
   .tabla-pendientes td.principal { order: -1; flex-basis: 100%; font-weight: 600; }
 }
 @media (max-width: 430px) { .pestanas a { padding-inline: 7px; font-size: 14px; } }
+@media (max-width: 370px) { .barra-guardar.pendiente p { flex-basis: 100%; } }
 
 /* ---------- animaciones ---------- */
 /* Solo hay "desde": al terminar no queda ninguna propiedad aplicada. */

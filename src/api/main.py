@@ -487,6 +487,26 @@ def aprobar_regularizadas(a: Aprobar, u: dict = Depends(sesion.usuario_actual)):
     return _modificar(u, aplicar)
 
 
+class CambiosMaterias(BaseModel):
+    carrera_id: str
+    cambios: dict[str, MateriaUsuario | None] = Field(max_length=300, description="Solo las que cambiaron. null = quitarla")
+
+
+@app.put("/yo/materias", tags=["Cuenta"], summary="Guardar juntos los cambios de varias materias de una carrera (todos o ninguno)")
+def guardar_materias(lote: CambiosMaterias, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(lote.carrera_id)
+    if ajenas := [m for m in lote.cambios if m not in c.materias]:
+        raise HTTPException(422, f"Materias que no están en el plan de {c.nombre}: {ajenas}")
+
+    def aplicar(x):
+        for mid, m in lote.cambios.items():
+            x["materias"].pop(mid, None)
+            if m:
+                x["materias"][mid] = m.model_dump()
+
+    return _modificar(u, aplicar)
+
+
 @app.put("/yo/materias/{materia_id}", tags=["Cuenta"],
          summary="Registrar una materia con su detalle (aprobada, regular, cursando o libre; nota opcional)")
 def registrar_materia(materia_id: str, m: MateriaUsuario, u: dict = Depends(sesion.usuario_actual)):
@@ -588,11 +608,12 @@ def _buscar_ruta(u: dict, c: datos.Carrera, ruta_id: str) -> dict:
     return ruta
 
 
-def _resumenes(u: dict, c: datos.Carrera, abierta: str | None = None, res: dict | None = None) -> list[dict]:
-    """`res` es el resultado de la ruta `abierta`, para no calcularla otra vez."""
+def _resumenes(u: dict, c: datos.Carrera, abierta: dict | None = None, res: dict | None = None) -> list[dict]:
+    """`res` es el resultado de la ruta `abierta`, que puede tener cambios sin guardar."""
     guardadas, lista = usuarios.rutas(u, c.id), []
     for r in guardadas["lista"]:
-        plan = (res if r["id"] == abierta else _seguir(u, c, r))["planes"][0]
+        es = abierta and r["id"] == abierta["id"]
+        r, plan = (abierta, res["planes"][0]) if es else (r, _seguir(u, c, r)["planes"][0])
         lista.append({"id": r["id"], "nombre": r["nombre"], "elegida": r["id"] == guardadas["elegida"],
                       "cantidad_semestres": plan["cantidad_semestres"], "finaliza": plan["finaliza"],
                       "sin_ubicar": len(plan["sin_ubicar"]), "guardado_en": r["guardado_en"]})
@@ -604,7 +625,7 @@ def _ver_ruta(u: dict, c: datos.Carrera, ruta: dict, res: dict | None = None) ->
     res["planes"][0]["descripcion"] = ruta["nombre"]
     return {**res, "id": ruta["id"], "nombre": ruta["nombre"], "preferencias": ruta["preferencias"],
             "elegida": ruta["id"] == usuarios.rutas(u, c.id)["elegida"], "guardado_en": ruta["guardado_en"],
-            "rutas": _resumenes(u, c, ruta["id"], res)}
+            "rutas": _resumenes(u, c, ruta, res)}
 
 
 @app.get("/yo/rutas/{carrera_id}", tags=["Mis rutas"], summary="Mis rutas en esa carrera, resumidas")
@@ -649,6 +670,8 @@ def cambiar_ruta(carrera_id: str, ruta_id: str, cambios: RutaCambios, u: dict = 
         _resolver_ids(c, [m["id"] for m in cambios.model_dump()["materias"] or []])
         res = _seguir(u, c, ruta, cambios.completar)
         ruta["materias"] = res["materias"]
+    if not cambios.guardar:
+        return _ver_ruta(u, c, ruta, res)
     ruta["guardado_en"] = usuarios.ahora()
 
     def reemplazar(r):

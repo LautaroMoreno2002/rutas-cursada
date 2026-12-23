@@ -62,7 +62,7 @@ def test_ingresar_y_salir(cliente, cuenta):
 
 @pytest.mark.parametrize("metodo,ruta", [
     ("get", "/yo"), ("patch", "/yo"), ("delete", "/yo"), ("put", "/yo/clave"), ("put", "/yo/foto"),
-    ("put", "/yo/preferencias"), ("put", "/yo/cursadas"), ("put", "/yo/materias/algebra-lineal"),
+    ("put", "/yo/preferencias"), ("put", "/yo/cursadas"), ("put", "/yo/materias"), ("put", "/yo/materias/algebra-lineal"),
     ("delete", "/yo/materias/algebra-lineal"), ("get", "/yo/avance")])
 def test_sin_sesion_no_se_accede(cliente, cuenta, metodo, ruta):
     uid = cliente.get("/yo", headers=cuenta[0]).json()["id"]
@@ -232,3 +232,21 @@ def test_la_web_y_la_api_salen_de_la_misma_direccion(cliente):
     assert r.status_code == 200 and "<!doctype html>" in r.text.lower() and r.headers["X-Frame-Options"] == "DENY"
     assert cliente.get("/js/app.js").status_code == 200 and cliente.get("/docs").status_code == 200
     assert cliente.get("/../src/api/config.py").status_code == cliente.get("/.env").status_code == 404
+
+
+def test_guardar_varias_materias_juntas(cliente, cuenta):
+    h, _ = cuenta
+
+    def guardar(**cambios):
+        return cliente.put("/yo/materias", headers=h, json={"carrera_id": SISTEMAS, "cambios": cambios})
+
+    detalle = {"estado": "aprobada", "nota": 8, "anio": 2025, "semestre": 1}
+    m = guardar(**{"programacion-i": detalle, "algebra-lineal": {"estado": "regular"}}).json()["materias"]
+    assert m["programacion-i"]["nota"] == 8 and m["algebra-lineal"]["estado"] == "regular"
+    # solo toca las que se mandan, y null la quita
+    m = guardar(**{"algebra-lineal": None}).json()["materias"]
+    assert set(m) == {"programacion-i"} and m["programacion-i"]["anio"] == 2025
+    # si una está mal, no se guarda ninguna
+    assert guardar(**{"programacion-i": None, "no-existe": {}}).status_code == 422
+    assert guardar(**{"algebra-lineal": {}, "programacion-i": {"estado": "aprobada", "nota": 2}}).status_code == 422
+    assert set(cliente.get("/yo", headers=h).json()["materias"]) == {"programacion-i"}

@@ -177,13 +177,14 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 | PUT | `/yo/clave` · `/yo/foto` · `/yo/preferencias` 🔒 | Cambiar contraseña · foto · horarios |
 | PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera. `estado`: cómo quedan las nuevas (`regular` o `aprobada`) |
 | PUT | `/yo/aprobadas` 🔒 | Pasar a aprobadas todas las regularizadas de una carrera |
+| PUT | `/yo/materias` 🔒 | Guardar juntos los cambios de varias: `{"carrera_id": …, "cambios": {"programacion-i": {"estado": "aprobada", "nota": 8}, "otra": null}}`. `null` la quita |
 | PUT/DELETE | `/yo/materias/{materia}` 🔒 | Una materia con detalle: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre` |
 | GET | `/yo/avance` 🔒 | % de avance, promedio y finales pendientes en cada una de mis carreras |
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5). Opinar y borrar las propias 🔒 |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
 | GET/POST | `/yo/rutas/{id}` 🔒 | Mis rutas en esa carrera: listar / guardar un camino o empezar una propia |
-| GET/PUT/DELETE | `/yo/rutas/{id}/{ruta}` 🔒 | Una ruta: ver / cambiar / borrar. `elegida` sirve como `{ruta}` |
+| GET/PUT/DELETE | `/yo/rutas/{id}/{ruta}` 🔒 | Una ruta: ver / cambiar / borrar. Con `"guardar": false` muestra cómo quedaría. `elegida` sirve como `{ruta}` |
 | PUT | `/yo/rutas/{id}/{ruta}/elegir` 🔒 | Que sea la ruta elegida |
 | GET | `/yo/rutas/{id}/{ruta}/excel` 🔒 | Una ruta en `.xlsx` |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |

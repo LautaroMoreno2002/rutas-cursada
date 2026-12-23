@@ -50,7 +50,9 @@ Sin sesión solo se ven el ingreso, el registro y la recuperación de la contras
 
 - **Cursada** quiere decir regularizada o aprobada: para cursar la siguiente alcanza con tener la correlativa
   regularizada.
-- Las cuentas y lo que se marca se guardan en la base de datos. En el navegador queda solo la sesión.
+- **Guardar cambios**: lo que se edita (avance, notas, rutas, cuenta y configuración) queda en la pantalla hasta tocar ese
+  botón, en la barra de abajo. Recién ahí va a la base de datos. Si se intenta salir sin guardar, pregunta antes.
+- En el navegador queda solo la sesión.
 
 ## Código
 
@@ -60,6 +62,7 @@ Sin sesión solo se ven el ingreso, el registro y la recuperación de la contras
 | `js/datos.js` | Llamadas a la API y token de la sesión |
 | `js/vistas.js` | HTML de carreras, avance, planificar, oferta y aulas |
 | `js/cuenta.js` | HTML de ingreso, registro, cuenta, configuración y ayuda |
+| `js/edicion.js` | Barra "Guardar cambios" y aviso al salir sin guardar |
 | `js/app.js` | Navegación, sesión y eventos |
 
 Los logos de `img/` son los de [ungs.edu.ar](https://www.ungs.edu.ar). Las animaciones están al final de `css/estilos.css`,

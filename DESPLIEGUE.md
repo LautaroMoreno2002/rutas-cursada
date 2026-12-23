@@ -62,6 +62,36 @@ nuevo sin problema. Si el puerto está ocupado, avisa: `PUERTO=8010 bash desplie
 45 6 * * * bash $HOME/rutas-cursada/despliegue/respaldo.sh
 ```
 
+### Ver los datos en MySQL
+
+`sudo mysql` entra sin contraseña. Con esto se abre la base de la web, y se sale con `exit`:
+
+```bash
+sudo mysql --default-character-set=utf8mb4 rutas_cursada
+```
+
+| Para ver | Consulta |
+|---|---|
+| Las tablas | `SHOW TABLES;` |
+| Las cuentas | `SELECT nombre, email, carreras, creado_en FROM usuario ORDER BY creado_en DESC;` |
+| Lo que cursó cada quien | `SELECT u.nombre, m.materia_id, m.estado, m.nota FROM usuario_materia m JOIN usuario u ON u.id = m.usuario_id ORDER BY u.nombre;` |
+| Las rutas guardadas | `SELECT u.nombre, r.nombre AS ruta, r.carrera_id, r.elegida, r.guardado_en FROM ruta r JOIN usuario u ON u.id = r.usuario_id;` |
+
+Las fechas están en UTC. Mejor no usar `SELECT *` en `usuario`: trae la foto entera. Qué guarda cada tabla está en
+[`src/db/tablas.py`](src/db/tablas.py).
+
+**Con ventanas, desde tu PC** ([MySQL Workbench](https://dev.mysql.com/downloads/workbench/)): primero, dentro de `sudo mysql`,
+crear un usuario que solo pueda leer, así no se borra nada sin querer:
+
+```sql
+CREATE USER 'rutas_lectura'@'127.0.0.1' IDENTIFIED BY 'ELEGIR-UNA-CLAVE';
+GRANT SELECT ON rutas_cursada.* TO 'rutas_lectura'@'127.0.0.1';
+```
+
+Después, en Workbench, una conexión nueva con **Connection Method: Standard TCP/IP over SSH**: en los datos de SSH, la IP del
+servidor, el usuario `ubuntu` y tu archivo de clave; en los de MySQL, `127.0.0.1`, puerto `3306` y el usuario `rutas_lectura`.
+Viaja por SSH, así que no hay que abrir el puerto 3306 en el firewall.
+
 **Sacarla del servidor**: `sudo systemctl disable --now rutas-cursada`, borrar su bloque de `/etc/caddy/Caddyfile` y
 `sudo systemctl reload caddy`.
 

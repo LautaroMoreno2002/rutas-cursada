@@ -57,7 +57,7 @@ function abrirDialogo(html, guardar) {
 
 /* ------------------------------------------------------------ materias cursadas */
 const esCursada = (m) => m?.estado === "aprobada" || m?.estado === "regular";
-const cursadasDe = (det) => new Set(det.plan_estudios.map((m) => m.id).filter((id) => esCursada(Estado.usuario.materias[id])));
+const cursadasDe = (det, materias = Estado.usuario.materias) => new Set(det.plan_estudios.map((m) => m.id).filter((id) => esCursada(materias[id])));
 
 /** Correlativas de `id` (atras = true) o materias que dependen de ella, en cadena. */
 function relacionadas(det, id, atras) {
@@ -68,50 +68,50 @@ function relacionadas(det, id, atras) {
   return res;
 }
 
-let cola = Promise.resolve(), guardados = 0;
-/** Marca o desmarca una materia. Se ve al instante y se guarda en la API, en orden. */
-function alternarCursada(det, id) {
-  const ids = cursadasDe(det), marcar = !ids.has(id);
+/* Las pantallas trabajan sobre `mias`, una copia de las materias del usuario: recién al guardar pasa a la API. */
+const copiaDeMaterias = () => structuredClone(Estado.usuario.materias);
+/** Las que quedaron distintas de lo guardado. null = se desmarcó. */
+function cambiosDe(det, mias) {
+  const guardadas = Estado.usuario.materias, igual = (a, b) => ["estado", "nota", "anio", "semestre"].every((k) => (a?.[k] ?? null) === (b?.[k] ?? null));
+  return Object.fromEntries(det.plan_estudios.filter(({ id }) => !igual(mias[id], guardadas[id])).map(({ id }) => [id, mias[id] ?? null]));
+}
+function avisarMaterias(det, mias) {
+  const n = Object.keys(cambiosDe(det, mias)).length;
+  Edicion.marcar(n, n === 1 ? "1 materia sin guardar" : `${n} materias sin guardar`);
+}
+async function guardarMaterias(det, mias) {
+  const cambios = cambiosDe(det, mias);
+  if (Object.keys(cambios).length) Estado.usuario = await Datos.guardarMaterias(det.id, cambios);
+}
+
+/** Deja como cursadas exactamente las de `ids`. */
+function ponerCursadas(det, mias, ids) {
+  det.plan_estudios.forEach(({ id }) => {
+    if (ids.has(id) === esCursada(mias[id])) return;
+    if (!ids.has(id)) { delete mias[id]; return; }
+    // si la desmarcó sin querer y la vuelve a marcar, conserva la nota y cuándo la cursó
+    const antes = Estado.usuario.materias[id];
+    mias[id] = { ...(esCursada(antes) && antes), estado: antes?.estado === "aprobada" ? "aprobada" : Estado.marcarComo };
+  });
+  avisarMaterias(det, mias);
+}
+/** Marca o desmarca una materia, con sus correlativas o las que dependen de ella. */
+function alternarCursada(det, mias, id) {
+  const ids = cursadasDe(det, mias), marcar = !ids.has(id);
   const extra = [...relacionadas(det, id, marcar)].filter((x) => ids.has(x) !== marcar);
   [id, ...extra].forEach((x) => (marcar ? ids.add(x) : ids.delete(x)));
   if (extra.length) toast(marcar ? `También se marcaron sus correlativas (${extra.length})` : `También se desmarcaron las que dependen de ella (${extra.length})`);
-  guardarCursadas(det, ids);
+  ponerCursadas(det, mias, ids);
 }
-function guardarCursadas(det, ids) {
-  const mias = Estado.usuario.materias, estado = Estado.marcarComo;
-  det.plan_estudios.forEach(({ id }) => {
-    if (!ids.has(id)) { if (esCursada(mias[id])) delete mias[id]; } else if (!esCursada(mias[id])) mias[id] = { estado };
-  });
-  guardar(() => Datos.guardarCursadas(det.id, [...ids], estado));
-}
-/** Guarda en orden: cada pedido espera al anterior. `pedido` devuelve el usuario actualizado. */
-function guardar(pedido) {
-  const n = ++guardados;
-  return (cola = cola.then(pedido)
-    .then((u) => { if (n === guardados) Estado.usuario = u; })
-    .catch(async (e) => {
-      if (e.status === 401) return cerrarSesion("Tu sesión venció. Ingresá de nuevo.");
-      toast(`No se pudo guardar. ${e.message}`);
-      try { Estado.usuario = await Datos.yo(); navegar({ arriba: false }); } catch (_) { /* sigue sin conexión */ }
-    }));
-}
-
 /** Para quien ya cursó casi todo: marca el plan entero y después saca las que le faltan. */
-function marcarTodas(det) {
-  const n = cursadasDe(det).size, total = det.plan_estudios.length;
-  if (n && n < total && !confirm(`Ya tenés ${n} materias marcadas. ¿Marcar las ${total} de ${det.nombre}?`)) return false;
-  guardarCursadas(det, new Set(det.plan_estudios.map((m) => m.id)));
-  toast("Marcamos todas. Ahora sacá las que no cursaste.");
-  return true;
-}
-function desmarcarTodas(det) {
-  if (!confirm(`¿Desmarcar todas las materias de ${det.nombre}?`)) return false;
-  guardarCursadas(det, new Set());
-  return true;
+function marcarTodas(det, mias) {
+  ponerCursadas(det, mias, new Set(det.plan_estudios.map((m) => m.id)));
+  toast("Marcamos todas. Sacá las que no cursaste y guardá.");
 }
 
 /** Recalcula estados y avance en el cliente (como hace GET /carreras/{id}/correlativas). */
-function calcularGrafo(base, det, cursadas, periodo) {
+function calcularGrafo(base, det, mias, periodo) {
+  const cursadas = cursadasDe(det, mias);
   const plan = new Map(det.plan_estudios.map((m, i) => [m.id, { ...m, orden: i }]));
   const nodos = base.nodos.map((n) => {
     const m = plan.get(n.id);
@@ -119,7 +119,7 @@ function calcularGrafo(base, det, cursadas, periodo) {
     // las anuales solo abren inscripción en el 1° semestre
     const espera = habilitada && m.regimen === "Anual" && periodo.semestre === 2;
     const estado = cursadas.has(n.id) ? "aprobada" : habilitada && !espera ? "disponible" : "bloqueada";
-    const regular = Estado.usuario.materias[n.id]?.estado === "regular";
+    const regular = mias[n.id]?.estado === "regular";
     return { ...n, estado, regular, espera, orden: m.orden, requiere: m.requiere_cantidad_materias };
   });
   const suma = (lista) => lista.reduce((s, m) => s + (m.carga_total || 0), 0);
@@ -138,7 +138,6 @@ function calcularGrafo(base, det, cursadas, periodo) {
 const rutas = {
   async inicio() {
     const carreras = await listaCarreras();
-    await cola;
     // si una ruta no se puede leer, la pantalla se muestra igual
     const conRuta = Estado.usuario.carreras.filter((id) => Estado.usuario.rutas[id]);
     const elegidas = (await Promise.all(conRuta.map((id) => Datos.ruta(id, "elegida").then((r) => [id, r], () => null)))).filter(Boolean);
@@ -166,23 +165,32 @@ const rutas = {
     id = await carreraConPlan(id);
     const [carreras, det, base, periodo] = await Promise.all([
       carrerasDelSelector(id), detalle(id), cacheado(`cor-${id}`, () => Datos.correlativas(id)), periodoActual()]);
-    const g = calcularGrafo(base, det, cursadasDe(det), periodo);
-    return { html: Vistas.avance(carreras, id, g), seccion: "avance", montar() {
-      $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/avance/${e.target.value}`));
-      $("#btn-todas").addEventListener("click", () => marcarTodas(det) && navegar({ arriba: false }));
-      $("#btn-limpiar").addEventListener("click", () => desmarcarTodas(det) && navegar({ arriba: false }));
+    const mias = copiaDeMaterias();
+    let g = calcularGrafo(base, det, mias, periodo);
+    const montar = () => {
       const arbol = $("#arbol");
+      /** Cambia el borrador y vuelve a dibujar, sin perder el lugar ni repetir la animación de entrada. */
+      const cambiar = (accion) => {
+        const { scrollLeft, scrollTop } = arbol, y = scrollY, antes = g;
+        accion();
+        g = calcularGrafo(base, det, mias, periodo);
+        $("#contenido").classList.remove("entra");
+        $("#contenido").innerHTML = Vistas.avance(carreras, id, g);
+        montar();
+        Object.assign($("#arbol"), { scrollLeft, scrollTop });
+        window.scrollTo(0, y);
+        animarAvance($(".panel-avance"), antes.av.porcentaje_materias);
+        // se destacan las que cambiaron: la marcada, sus correlativas y las que se destrabaron
+        const eran = new Map(antes.nodos.map((x) => [x.id, x.estado]));
+        $$(".nodo", $("#arbol")).forEach((x) => x.classList.toggle("cambio", !x.classList.contains(eran.get(x.dataset.id))));
+      };
+      $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/avance/${e.target.value}`));
+      $("#btn-todas").addEventListener("click", () => cambiar(() => marcarTodas(det, mias)));
+      $("#btn-limpiar").addEventListener("click", () => cambiar(() => ponerCursadas(det, mias, new Set())));
       $$(".nodo", arbol).forEach((n) => {
         const mid = n.dataset.id;
-        const alternar = async () => {
-          const { scrollLeft, scrollTop } = arbol, antes = new Map(g.nodos.map((x) => [x.id, x.estado]));
-          alternarCursada(det, mid);
-          await navegar({ arriba: false });
-          if (!$("#arbol")) return;
-          Object.assign($("#arbol"), { scrollLeft, scrollTop });
-          animarAvance($(".panel-avance"), g.av.porcentaje_materias);
-          // se destacan las que cambiaron: la marcada, sus correlativas y las que se destrabaron
-          $$(".nodo", $("#arbol")).forEach((x) => x.classList.toggle("cambio", !x.classList.contains(antes.get(x.dataset.id))));
+        const alternar = () => {
+          cambiar(() => alternarCursada(det, mias, mid));
           $(`.nodo[data-id="${mid}"]`)?.focus({ preventScroll: true });
         };
         n.addEventListener("click", alternar);
@@ -200,43 +208,60 @@ const rutas = {
         n.addEventListener("focus", () => marcar(true));
         n.addEventListener("blur", () => marcar(false));
       });
-    } };
+    };
+    return { html: Vistas.avance(carreras, id, g), seccion: "avance", montar, guardar: () => guardarMaterias(det, mias) };
   },
 
   async notas(id) {
     id = await carreraConPlan(id);
-    await cola;       // que el promedio incluya lo último que se marcó
     const [carreras, det, periodo, avances] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual(), Datos.avance()]);
+    const mias = copiaDeMaterias();
+    let filtrar = () => {};
     return { html: Vistas.notas(carreras, det, Estado.usuario, periodo, avances.find((a) => a.carrera_id === id)), seccion: "notas", montar() {
+      const tabla = $("#tabla-notas"), anios = $("#anios-regularidad"), filas = tabla ? $$("tr", tabla) : [];
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/notas/${e.target.value}`));
-      $("#anios-regularidad")?.addEventListener("change", async (e) => {
-        const anios_regularidad = +e.target.value;
-        await guardar(() => Datos.cambiarCuenta({ anios_regularidad }));
-        navegar({ arriba: false });
-      });
-      $("#btn-aprobar")?.addEventListener("click", async () => {
-        if (!confirm("¿Pasar a aprobadas todas las regularizadas de esta carrera?")) return;
-        await guardar(() => Datos.aprobarRegularizadas(id));
-        navegar({ arriba: false });
-      });
-      const tabla = $("#tabla-notas");
-      if (!tabla) return;
-      const filtrar = () => $$("tr", tabla).forEach((f) => f.classList.toggle("oculto", $("#solo-finales").checked && $("[name=estado]", f).value !== "regular"));
-      $("#solo-finales").addEventListener("change", filtrar);
-      tabla.addEventListener("change", async (e) => {
-        const fila = e.target.closest("tr"), mid = fila.dataset.id, campo = (n) => $(`[name=${n}]`, fila);
-        campo("nota").disabled = campo("estado").value !== "aprobada";
-        if (!campo("nota").reportValidity()) return;
+      const avisar = () => {
+        const n = Object.keys(cambiosDe(det, mias)).length;
+        Edicion.marcar(n || +anios.value !== (Estado.usuario.anios_regularidad || 0),
+          n ? `${n} ${n === 1 ? "materia" : "materias"} sin guardar` : undefined);
+      };
+      const pintarVence = (fila) => ($(".vence", fila).innerHTML = chipVence(mias[fila.dataset.id], +anios.value, periodo));
+      /** Pasa lo que dice la fila al borrador. */
+      const leer = (fila) => {
+        const campo = (n) => $(`[name=${n}]`, fila), nota = campo("nota"), aprobada = campo("estado").value === "aprobada";
+        nota.disabled = !aprobada;
+        if (!aprobada) nota.value = "";
         const [anio, semestre] = campo("cuando").value.split("-").map(Number);
-        const m = { ...Estado.usuario.materias[mid], estado: campo("estado").value, anio: anio || null, semestre: semestre || null,
-                    nota: campo("nota").disabled || !campo("nota").value ? null : +campo("nota").value };
-        if (campo("nota").disabled) campo("nota").value = "";
-        await guardar(() => Datos.guardarMateria(mid, m));
-        const nuevo = (await Datos.avance()).find((a) => a.carrera_id === id);
-        if (!tabla.isConnected) return;
-        if (nuevo) $("#resumen-notas").innerHTML = Vistas.resumenNotas(nuevo);
-        $(".vence", fila).innerHTML = chipVence(Estado.usuario.materias[mid] || {}, Estado.usuario.anios_regularidad, periodo);
+        Object.assign(mias[fila.dataset.id], { estado: campo("estado").value, nota: nota.value ? +nota.value : null, anio: anio || null, semestre: semestre || null });
+        pintarVence(fila);
+      };
+      anios.addEventListener("change", () => { filas.forEach(pintarVence); avisar(); });
+      if (!tabla) return;
+      filtrar = () => filas.forEach((f) => f.classList.toggle("oculto", $("#solo-finales").checked && $("[name=estado]", f).value !== "regular"));
+      $("#solo-finales").addEventListener("change", filtrar);
+      tabla.addEventListener("change", (e) => {
+        leer(e.target.closest("tr"));
+        e.target.reportValidity();
+        avisar();
       });
+      $("#btn-aprobar").addEventListener("click", () => {
+        filas.forEach((f) => { $("[name=estado]", f).value = "aprobada"; leer(f); });
+        filtrar();
+        avisar();
+      });
+    }, async guardar() {
+      const mal = $("#tabla-notas :invalid");
+      if (mal) {
+        $("#solo-finales").checked = false;      // que se vea, aunque estuviera filtrada
+        filtrar();
+        mal.reportValidity();
+        throw new Error("Revisá la nota marcada: va de 4 a 10.");
+      }
+      const anios_regularidad = +$("#anios-regularidad").value;
+      await guardarMaterias(det, mias);
+      if (anios_regularidad !== (Estado.usuario.anios_regularidad || 0)) Estado.usuario = await Datos.cambiarCuenta({ anios_regularidad });
+      const nuevo = (await Datos.avance().catch(() => [])).find((a) => a.carrera_id === id);      // ya está guardado: si falla, no es un error
+      if (nuevo && $("#resumen-notas")) $("#resumen-notas").innerHTML = Vistas.resumenNotas(nuevo);
     } };
   },
 
@@ -249,6 +274,10 @@ const rutas = {
       const form = $("#form-plan"), resultado = $("#resultado"), boton = $("#btn-planificar");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/planificar/${e.target.value}`));
       montarPreferencias(form);
+      $("#btn-guardar-preferencias").addEventListener("click", conBoton(async () => {
+        Estado.usuario = await Datos.guardarPreferencias(leerPreferencias(form));
+        toast("Preferencias guardadas: Planificar va a arrancar así");
+      }));
       if (cursadas.length === det.plan_estudios.length) {
         boton.disabled = true;
         resultado.innerHTML = `<div class="tarjeta vacio">🎓 Ya cursaste todas las materias del plan.</div>`;
@@ -267,7 +296,6 @@ const rutas = {
         }));
         $("#btn-excel").addEventListener("click", conBoton(async () => descargar(await Datos.excel(id, pedido), `rutas-${id}.xlsx`)));
         const guardarCamino = (elegir) => conBoton(async () => {
-          await cola;     // la ruta se guarda con lo último que se marcó
           const materias = res.planes[camino].semestres.flatMap((s) => s.materias.filter((m) => !m.continuacion)
             .map((m) => ({ id: m.id, anio: s.anio, semestre: s.semestre, comision: m.clave })));
           if (!materias.length) throw new Error("Este camino no tiene materias: probá con otros horarios");
@@ -302,8 +330,8 @@ const rutas = {
   },
 
   async rutas(id, cual) {
+    const esta = vuelta;
     id = await carreraConPlan(id);
-    await cola;
     const [carreras, det, periodo] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual()]);
     const elegirCarrera = (e) => (location.hash = `#/rutas/${e.target.value}`);
     const inicios = [periodo, semestreSiguiente(periodo)];
@@ -330,49 +358,65 @@ const rutas = {
     const [res, of] = await Promise.all([pedida, cacheado(`of-${id}`, () => Datos.oferta(id))]);
     const comisiones = new Map([...of.materias, ...of.solo_primer_semestre].map((m) => [m.id, m.comisiones]));
 
-    const montar = (actual, antes) => {
+    let actual = res, guardada = res;      // lo que se ve, con cambios o no, y lo último que está en la base
+    const lugares = (r) => JSON.stringify(r.materias.map((m) => [m.id, m.anio, m.semestre, m.comision]).sort());
+    const avisar = () => {
+      if (lugares(actual) !== lugares(guardada)) Edicion.marcar(true, "Tu ruta tiene cambios sin guardar");
+      // al abrirla ya venía distinta: por algo que se cursó o por la oferta nueva
+      else Edicion.marcar(guardada.avisos.length, "Tu ruta tiene ajustes sin guardar", true);
+    };
+    const mostrar = (nueva, antes) => {
+      if (esta !== vuelta) return;       // mientras tanto se fue a otra pantalla
+      const y = scrollY;
+      actual = nueva;
+      $("#contenido").classList.remove("entra");       // es la misma pantalla: no repite la animación
+      $("#contenido").innerHTML = Vistas.ruta(carreras, id, nueva, { deshacer: Boolean(antes), alAbrir: nueva === guardada });
+      montar(antes);
+      window.scrollTo(0, nueva.avisos.length ? 0 : y);
+    };
+    /** Muestra cómo quedaría la ruta. No la guarda. */
+    const probar = async (cambios, antes = actual.materias) =>
+      mostrar(await Datos.cambiarRuta(id, actual.id, { ...cambios, guardar: false }), antes);
+    /** Lo que recarga la pantalla o usa la ruta guardada: si hay cambios, primero pregunta qué hacer con ellos. */
+    const conTodoGuardado = (accion) => async () => {
+      const sigue = await Edicion.resolver();
+      if (sigue === "descartado") mostrar(guardada);
+      if (sigue) await accion();
+    };
+
+    const montar = (antes) => {
       const alTocar = (sel, fn) => $(sel)?.addEventListener("click", conBoton(fn));
-      const mostrar = (nueva, materiasAntes, aviso) => {
-        if (!$("#btn-borrar-ruta")) return;       // mientras guardaba, se fue a otra pantalla
-        const y = scrollY;
-        $("#contenido").classList.remove("entra");       // es la misma pantalla: no repite la animación
-        $("#contenido").innerHTML = Vistas.ruta(carreras, id, nueva, { deshacer: Boolean(materiasAntes) });
-        montar(nueva, materiasAntes);
-        window.scrollTo(0, nueva.avisos.length ? 0 : y);
-        toast(aviso);
-      };
-      const guardarRuta = async (cambios, aviso = "Cambio guardado", materiasAntes = actual.materias) =>
-        mostrar(await Datos.cambiarRuta(id, actual.id, cambios), materiasAntes, aviso);
       const sin = (ids) => actual.materias.filter((m) => !ids.includes(m.id));
+      avisar();
 
       $("#sel-carrera").addEventListener("change", elegirCarrera);
-      $("#btn-nueva").addEventListener("click", nueva);
+      alTocar("#btn-nueva", conTodoGuardado(nueva));
       $$("[data-ir]").forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
-      alTocar("#btn-excel", async () => descargar(await Datos.excelDeRuta(id, actual.id), `mi-ruta-${id}.xlsx`));
-      alTocar("#btn-elegir-ruta", async () => {
+      alTocar("#btn-excel", conTodoGuardado(async () => descargar(await Datos.excelDeRuta(id, actual.id), `mi-ruta-${id}.xlsx`)));
+      alTocar("#btn-elegir-ruta", conTodoGuardado(async () => {
         await Datos.elegirRuta(id, actual.id);
         await abrir(actual.id);
         toast("Es tu ruta elegida");
-      });
-      $("#btn-nombre").addEventListener("click", () => abrirDialogo(Vistas.nombreRuta(actual.nombre), async (f) => {
+      }));
+      alTocar("#btn-nombre", conTodoGuardado(() => { abrirDialogo(Vistas.nombreRuta(actual.nombre), async (f) => {
         await Datos.cambiarRuta(id, actual.id, { nombre: f.nombre.value });
         await abrir(actual.id);
-      }));
-      alTocar("#btn-duplicar", async () => {
+      }); }));
+      alTocar("#btn-duplicar", conTodoGuardado(async () => {
         const { nombre, preferencias, materias } = actual;
         await abrir((await Datos.crearRuta(id, { nombre, preferencias, materias, elegir: false })).id);
         toast("Copia lista para modificar");
-      });
+      }));
       alTocar("#btn-borrar-ruta", async () => {
         if (!confirm(`¿Borrar la ruta "${actual.nombre}"? Las materias cursadas no se tocan.`)) return;
         await Datos.borrarRuta(id, actual.id);
+        Edicion.marcar(false);
         await abrir();
         toast("Ruta borrada");
       });
-      alTocar("#btn-completar", () => guardarRuta({ materias: actual.materias, completar: true }, "Completamos tu ruta"));
-      alTocar("#btn-aceptar", () => guardarRuta({ materias: actual.materias }, "Ruta guardada", null));
-      alTocar("#btn-deshacer", () => guardarRuta({ materias: antes }, "Listo, volvió a como estaba", null));
-      $$("[data-sacar]").forEach((b) => b.addEventListener("click", conBoton(() => guardarRuta({ materias: sin([b.dataset.sacar]) }))));
+      alTocar("#btn-completar", () => probar({ materias: actual.materias, completar: true }));
+      alTocar("#btn-deshacer", () => probar({ materias: antes }, null));
+      $$("[data-sacar]").forEach((b) => b.addEventListener("click", conBoton(() => probar({ materias: sin([b.dataset.sacar]) }))));
 
       const { semestres } = actual.planes[0];
       $$("[data-agregar]").forEach((b) => b.addEventListener("click", () => {
@@ -382,7 +426,7 @@ const rutas = {
           const ids = $$("[name=materia]:checked", f).map((c) => c.value);
           if (!ids.length) throw new Error("Marcá al menos una materia");
           // van al final: si algo se superpone, queda lo que ya estaba
-          await guardarRuta({ materias: [...sin(ids), ...ids.map((x) => ({ id: x, anio: s.anio, semestre: s.semestre }))] });
+          await probar({ materias: [...sin(ids), ...ids.map((x) => ({ id: x, anio: s.anio, semestre: s.semestre }))] });
         });
       }));
 
@@ -394,13 +438,17 @@ const rutas = {
         const f = abrirDialogo(Vistas.cambiarMateria(materia, suya, posibles, comisiones.get(materia.id) || []), async () => {
           const [anio, semestre] = f.cuando.value.split("-").map(Number);
           // va primera: si algo se superpone, se corre lo demás
-          await guardarRuta({ materias: [{ id: materia.id, anio, semestre, comision: f.comision?.value || null }, ...sin([materia.id])] });
+          await probar({ materias: [{ id: materia.id, anio, semestre, comision: f.comision?.value || null }, ...sin([materia.id])] });
         });
         // en otro semestre puede no entrar la misma comisión: por defecto, que busque la mejor
         f.cuando.addEventListener("change", () => { if (f.comision) f.comision.value = ""; });
       }));
     };
-    return { html: Vistas.ruta(carreras, id, res, { sinGuardar: true }), seccion: "rutas", montar: () => montar(res) };
+    return { html: Vistas.ruta(carreras, id, res, { alAbrir: true }), seccion: "rutas", montar, async guardar() {
+      const nueva = await Datos.cambiarRuta(id, actual.id, { materias: actual.materias });
+      guardada = { ...nueva, avisos: [] };
+      mostrar(nueva);
+    } };
   },
   plan: (id) => rutas.rutas(id),      // así se llamaba antes esta pantalla
 
@@ -421,67 +469,91 @@ const rutas = {
   },
 
   async cuenta() {
-    await cola;       // que el avance incluya lo último que se marcó
     const avances = await Datos.avance();
+    let foto = Estado.usuario.foto ?? null;
     return { html: Vistas.cuenta(Estado.usuario, avances), seccion: "cuenta", montar() {
-      const cambiarFoto = async (foto) => {
-        try {
-          Estado.usuario = await Datos.cambiarFoto(await foto);
-          navegar({ arriba: false });
-        } catch (e) { toast(e.message); }
+      const form = $("#form-datos");
+      const avisar = () => Edicion.marcar(form.nombre.value !== Estado.usuario.nombre || form.email.value !== Estado.usuario.email
+        || foto !== (Estado.usuario.foto ?? null));
+      const ponerFoto = (nueva) => {
+        foto = nueva;
+        $(".foto .avatar").outerHTML = avatar({ ...Estado.usuario, foto }, "grande");
+        $("#quitar-foto").classList.toggle("oculto", !foto);
+        avisar();
       };
-      $("#foto").addEventListener("change", (e) => e.target.files[0] && cambiarFoto(achicarFoto(e.target.files[0])));
-      $("#quitar-foto")?.addEventListener("click", () => cambiarFoto(null));
-      alEnviar($("#form-datos"), async (f) => {
-        Estado.usuario = await Datos.cambiarCuenta({ nombre: f.nombre.value, email: f.email.value });
-        pintarUsuario();
-        toast("Datos guardados");
+      form.addEventListener("input", avisar);
+      form.addEventListener("submit", (e) => { e.preventDefault(); Edicion.guardar(); });
+      $("#foto").addEventListener("change", async (e) => {
+        const [archivo] = e.target.files;
+        e.target.value = "";       // para poder elegir la misma otra vez
+        if (!archivo) return;
+        try {
+          const nueva = await achicarFoto(archivo);
+          if (form.isConnected) ponerFoto(nueva);
+        } catch (err) { toast(err.message); }
       });
+      $("#quitar-foto").addEventListener("click", () => ponerFoto(null));
       alEnviar($("#form-clave"), async (f) => {
         Estado.usuario = await Datos.cambiarClave(f.actual.value, f.nueva.value);
         f.reset();
         toast("Contraseña cambiada. Se cerraron tus otras sesiones.");
       });
+    }, async guardar() {
+      const form = $("#form-datos"), nombre = form.nombre.value, email = form.email.value;
+      if (!form.reportValidity()) throw new Error("Revisá tu nombre y tu email.");
+      if (nombre !== Estado.usuario.nombre || email !== Estado.usuario.email) Estado.usuario = await Datos.cambiarCuenta({ nombre, email });
+      if (foto !== (Estado.usuario.foto ?? null)) Estado.usuario = await Datos.cambiarFoto(foto);
+      form.nombre.value = Estado.usuario.nombre;
+      form.email.value = Estado.usuario.email;
+      pintarUsuario();
     } };
   },
 
   async configuracion(seccion = "materias", id) {
     if (seccion === "carreras") {
       const todas = (await listaCarreras()).filter((c) => c.plan_cargado);
-      const mias = Estado.usuario.carreras.map((x) => todas.find((c) => c.id === x) || { id: x, nombre: x });
-      const guardar = async (carreras, aviso) => {
-        Estado.usuario = await Datos.cambiarCuenta({ carreras });
-        toast(aviso);
-        navegar({ arriba: false });
+      let mias = [...Estado.usuario.carreras];
+      const cuerpo = () => Vistas.configCarreras(mias.map((x) => todas.find((c) => c.id === x) || { id: x, nombre: x }), todas.filter((c) => !mias.includes(c.id)));
+      const cambiar = (nuevas) => {
+        mias = nuevas;
+        $("#config-carreras").outerHTML = cuerpo();
+        montar();
+        Edicion.marcar([...mias].sort().join() !== [...Estado.usuario.carreras].sort().join());
       };
-      const cuerpo = Vistas.configCarreras(mias, todas.filter((c) => !Estado.usuario.carreras.includes(c.id)));
-      return { html: Vistas.configuracion(seccion, cuerpo), seccion: "configuracion", montar() {
-        $$("[data-quitar]").forEach((b) => b.addEventListener("click", () => {
-          const sacar = b.dataset.quitar;
-          if (Estado.carrera === sacar) Estado.carrera = null;
-          guardar(Estado.usuario.carreras.filter((c) => c !== sacar), "Carrera quitada").catch((e) => toast(e.message));
-        }));
-        if ($("#form-carrera")) alEnviar($("#form-carrera"), (f) => guardar([...Estado.usuario.carreras, f.carrera.value], "Carrera agregada"));
+      const montar = () => {
+        $$("[data-quitar]").forEach((b) => b.addEventListener("click", () => cambiar(mias.filter((c) => c !== b.dataset.quitar))));
+        $("#form-carrera")?.addEventListener("submit", (e) => { e.preventDefault(); cambiar([...mias, e.target.carrera.value]); });
+      };
+      return { html: Vistas.configuracion(seccion, cuerpo()), seccion: "configuracion", montar, async guardar() {
+        Estado.usuario = await Datos.cambiarCuenta({ carreras: mias });
+        if (!mias.includes(Estado.carrera)) Estado.carrera = null;
       } };
     }
     if (seccion === "horarios") {
       const periodo = await periodoActual();
+      let guardado = null;
       return { html: Vistas.configuracion(seccion, Vistas.configHorarios(Estado.usuario, periodo)), seccion: "configuracion", montar() {
-        montarPreferencias($("#form-horarios"));
-        alEnviar($("#form-horarios"), async (f) => {
-          Estado.usuario = await Datos.guardarPreferencias(leerPreferencias(f));
-          toast("Preferencias guardadas");
-        });
+        const form = $("#form-horarios");
+        const leer = () => { try { return JSON.stringify(leerPreferencias(form)); } catch (e) { return e.message; } };
+        montarPreferencias(form);
+        const alAbrir = leer();
+        ["input", "click"].forEach((tipo) => form.addEventListener(tipo, () => Edicion.marcar(leer() !== (guardado || alAbrir))));
+        form.addEventListener("submit", (e) => { e.preventDefault(); Edicion.guardar(); });
+      }, async guardar() {
+        const preferencias = leerPreferencias($("#form-horarios"));
+        Estado.usuario = await Datos.guardarPreferencias(preferencias);
+        guardado = JSON.stringify(preferencias);
       } };
     }
     id = await carreraConPlan(id);
     const [carreras, det] = await Promise.all([carrerasDelSelector(id), detalle(id)]);
-    return { html: Vistas.configuracion("materias", Vistas.configMaterias(carreras, det, cursadasDe(det), Estado.marcarComo)), seccion: "configuracion", montar() {
+    const mias = copiaDeMaterias();
+    return { html: Vistas.configuracion("materias", Vistas.configMaterias(carreras, det, cursadasDe(det), Estado.marcarComo)), seccion: "configuracion", guardar: () => guardarMaterias(det, mias), montar() {
       const lista = $("#lista-materias");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/configuracion/materias/${e.target.value}`));
       montarFiltro($("#filtro-materias"), lista);
       const pintar = () => {
-        const ids = cursadasDe(det);
+        const ids = cursadasDe(det, mias);
         $$("input", lista).forEach((c) => (c.checked = ids.has(c.value)));
         $(".contador b").textContent = ids.size;
         $$("[data-grupo-todas]", lista).forEach((b) => (b.textContent =
@@ -489,14 +561,14 @@ const rutas = {
       };
       pintar();
       $$("[name=marcar-como]").forEach((r) => r.addEventListener("change", () => (Estado.marcarComo = r.value)));
-      lista.addEventListener("change", (e) => { alternarCursada(det, e.target.value); pintar(); });
-      $("#btn-todas").addEventListener("click", () => marcarTodas(det) && pintar());
-      $("#btn-ninguna").addEventListener("click", () => desmarcarTodas(det) && pintar());
+      lista.addEventListener("change", (e) => { alternarCursada(det, mias, e.target.value); pintar(); });
+      $("#btn-todas").addEventListener("click", () => { marcarTodas(det, mias); pintar(); });
+      $("#btn-ninguna").addEventListener("click", () => { ponerCursadas(det, mias, new Set()); pintar(); });
       $$("[data-grupo-todas]", lista).forEach((b) => b.addEventListener("click", () => {
         // un semestre entero, con sus correlativas (o, al sacarlo, con las que dependen de él)
-        const suyas = $$("input", b.closest("fieldset")), marcar = suyas.some((c) => !c.checked), ids = cursadasDe(det);
+        const suyas = $$("input", b.closest("fieldset")), marcar = suyas.some((c) => !c.checked), ids = cursadasDe(det, mias);
         suyas.flatMap((c) => [c.value, ...relacionadas(det, c.value, marcar)]).forEach((x) => (marcar ? ids.add(x) : ids.delete(x)));
-        guardarCursadas(det, ids);
+        ponerCursadas(det, mias, ids);
         pintar();
       }));
     } };
@@ -547,6 +619,7 @@ async function rutaSinSesion(ruta) {
 
 function cerrarSesion(aviso) {
   Datos.olvidarSesion();
+  Edicion.abrir(null);
   Estado.usuario = Estado.carrera = null;
   if (aviso) toast(aviso);
   if (location.hash === "#/" || location.hash === "") navegar(); else location.hash = "#/";
@@ -568,11 +641,15 @@ const cerrarMenus = () => $$("[aria-controls]", $(".barra")).forEach((b) => abri
 
 /* ------------------------------------------------------------ navegación */
 let vuelta = 0;
+let pantallaActual = null, lugar = -1;      // qué se está viendo y en qué lugar del historial está
 async function navegar({ arriba = true } = {}) {
   const esta = ++vuelta, main = $("#contenido");
+  pantallaActual = location.hash;
+  lugar = history.state?.lugar ?? lugar + 1;
+  history.replaceState({ lugar }, "");
   const [, ruta = "", ...args] = (location.hash || "#/").split("/");
   // si tarda, se avisa: nunca queda la pantalla en blanco
-  const aviso = setTimeout(() => { if (esta === vuelta) main.innerHTML = cargando("Cargando…"); }, 200);
+  const aviso = setTimeout(() => { if (esta === vuelta) { main.innerHTML = cargando("Cargando…"); Edicion.abrir(null); } }, 200);
   let vista;
   try {
     if (!Estado.usuario && Datos.haySesion()) {
@@ -600,6 +677,7 @@ async function navegar({ arriba = true } = {}) {
     actual ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   });
   cerrarMenus();
+  Edicion.abrir(vista.guardar);
   vista.montar?.();
   if (arriba) window.scrollTo(0, 0);
   periodoActual().then((p) => ($("#pie-periodo").textContent = `${p.semestre}° semestre ${p.anio}`)).catch(() => {});
@@ -613,7 +691,15 @@ $$("[aria-controls]", $(".barra")).forEach((b) => b.addEventListener("click", (e
 }));
 document.addEventListener("click", (e) => { if (!e.target.closest("#nav") || e.target.closest("a")) cerrarMenus(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") cerrarMenus(); });
-$("#btn-salir").addEventListener("click", async () => { await cola; await Datos.salir(); cerrarSesion(); });
-window.addEventListener("hashchange", () => navegar());
+$("#btn-salir").addEventListener("click", async () => { if (await Edicion.resolver()) { await Datos.salir(); cerrarSesion(); } });
+window.addEventListener("hashchange", async () => {
+  if (location.hash === pantallaActual) return;      // recién volvió, porque se quedó editando
+  const destino = history.state?.lugar ?? lugar + 1;
+  if (await Edicion.resolver()) return navegar();
+  // se queda editando: la dirección y el selector vuelven a lo que se está viendo
+  history.go(lugar - destino);
+  const carrera = $("#sel-carrera");
+  if (carrera) carrera.value = $("option[selected]", carrera).value;
+});
 
 navegar();
