@@ -13,13 +13,13 @@ Desde la raíz del repo:
    python -m pip install -r requirements.txt
    ```
 
-2. Levantar la API y dejar esa terminal abierta:
+2. Levantar la API y abrir la web. Dejar esa terminal abierta:
 
    ```bash
-   python -m uvicorn api.main:app --reload --app-dir src
+   python iniciar.py
    ```
 
-3. Abrir `maqueta/index.html` con doble clic, y crear una cuenta.
+3. Crear una cuenta. Mientras la API esté levantada, `maqueta/index.html` también se abre con doble clic.
 
 ## Cargar datos
 
@@ -42,7 +42,7 @@ Sin sesión solo se ven el ingreso y el registro.
 | `#/oferta/{id}` | Comisiones del período, filtrables por materia, día y turno |
 | `#/aulas` | Aulas de la oferta. Vacía si el PDF no trae aulas |
 | `#/cuenta` | Datos, foto, avance y contraseña |
-| `#/configuracion/{materias,carreras,horarios}` | Informar materias cursadas, agregar o quitar carreras, cambiar horarios |
+| `#/configuracion/{materias,carreras,horarios}` | Informar materias cursadas (de a una, por semestre o todas), agregar o quitar carreras, cambiar horarios y preferencias |
 | `#/ayuda` | Preguntas frecuentes |
 
 - **Cursada** quiere decir regularizada o aprobada: para cursar la siguiente alcanza con tener la correlativa
@@ -57,6 +57,9 @@ Sin sesión solo se ven el ingreso y el registro.
 | `js/vistas.js` | HTML de carreras, avance, planificar, oferta y aulas |
 | `js/cuenta.js` | HTML de ingreso, registro, cuenta, configuración y ayuda |
 | `js/app.js` | Navegación, sesión y eventos |
+
+Los logos de `img/` son los de [ungs.edu.ar](https://www.ungs.edu.ar). Las animaciones están al final de `css/estilos.css`,
+y se apagan solas si el sistema tiene activado "reducir movimiento".
 
 ## Excel de ejemplo
 

@@ -8,7 +8,9 @@ Reglas:
   * Se cursa una materia si sus correlativas están aprobadas al empezar el
     semestre (y, si corresponde, un mínimo de materias aprobadas).
   * Las anuales se empiezan solo en un 1° semestre y ocupan dos seguidos con la misma comisión.
-  * En un semestre las comisiones no se superponen y respetan turnos/días.
+  * En un semestre las comisiones no se superponen y respetan turnos/días, o las franjas de cada día.
+  * Entre las que se pueden cursar, entran primero las anuales: perder su inscripción cuesta un año.
+    Con `prioridad` se puede cambiar.
   * Solo hay una oferta publicada (la del período actual):
       - mismo semestre que la oferta (1° o 2°): se usan sus comisiones; si la
         materia no figura, se asume que ese semestre no se dicta;
@@ -19,9 +21,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import count
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from api import objetivo
 from api.datos import (Carrera, Comision, Materia, horario_habitual, oferta_de_carrera, periodo_actual,
                        texto_horarios)
 
@@ -34,6 +38,32 @@ ESTRATEGIAS = {
 SIN_HORARIO = Comision("A confirmar", [], [])
 
 
+Hora = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$", examples=["18:00"])]
+
+
+class Franja(BaseModel):
+    dia: int = Field(ge=1, le=6, description="1 = lunes ... 6 = sábado")
+    desde: Hora
+    hasta: Hora
+
+    @model_validator(mode="after")
+    def _orden(self):
+        if self.desde >= self.hasta:
+            raise ValueError("cada franja tiene que terminar después de empezar")
+        return self
+
+
+def _unir(franjas) -> list[tuple[str, str]]:
+    """Junta las franjas que se tocan: de 8 a 13 y de 13 a 18 es de 8 a 18."""
+    res: list[list[str]] = []
+    for a, b in sorted(franjas):
+        if res and a <= res[-1][1]:
+            res[-1][1] = max(res[-1][1], b)
+        else:
+            res.append([a, b])
+    return [(a, b) for a, b in res]
+
+
 class Preferencias(BaseModel):
     inicio_anio: int | None = Field(None, description="Por defecto, el semestre de la oferta cargada")
     inicio_semestre: int | None = Field(None, ge=1, le=2)
@@ -43,6 +73,12 @@ class Preferencias(BaseModel):
     turnos: list[str] = Field(default_factory=list, description="manana, tarde, noche")
     dias: list[int] = Field(default_factory=list, description="1 = lunes ... 6 = sábado")
     sabado_cualquier_turno: bool = True
+    horarios: list[Franja] = Field(default_factory=list, max_length=42,
+                                   description="Horas libres de cada día. Si hay alguna, reemplaza a turnos y días")
+    prioridad: Literal["anuales", "semestrales", "ninguna"] = Field(
+        "anuales", description="Qué materias entran primero en cada semestre")
+    terminar_anio: int | None = Field(None, ge=2000, le=2100, description="Fecha para recibirse")
+    terminar_semestre: int | None = Field(None, ge=1, le=2, description="Por defecto, el 2°")
     permitir_sin_horario: bool = Field(True, description="Ubicar materias que no figuran en la oferta")
     alternativas: int = Field(3, ge=1, le=6)
     max_semestres: int = Field(24, ge=1, le=40)
@@ -66,28 +102,22 @@ class Preferencias(BaseModel):
     def turnos_efectivos(self) -> set[str]:
         return set(self.turnos) or ({"noche"} if self.trabaja else set(TURNOS))
 
-    def franjas(self) -> list[tuple[str, str]]:
-        res: list[list[str]] = []
-        for a, b in sorted(TURNOS[t] for t in self.turnos_efectivos()):
-            if res and a <= res[-1][1]:
-                res[-1][1] = max(res[-1][1], b)
-            else:
-                res.append([a, b])
-        return [(a, b) for a, b in res]
+    def meta(self) -> tuple[int, int] | None:
+        """Semestre en el que se quiere terminar."""
+        return (self.terminar_anio, self.terminar_semestre or 2) if self.terminar_anio else None
 
-    def admite(self, com: Comision) -> bool:
-        dias = set(self.dias) or {1, 2, 3, 4, 5, 6}
-        franjas = self.franjas()
-        for c in com.clases:
-            if not c.sincronica:
-                continue
-            if c.dia not in dias:
-                return False
-            if c.dia == 6 and self.sabado_cualquier_turno:
-                continue
-            if not any(a <= c.inicio and c.fin <= b for a, b in franjas):
-                return False
-        return True
+    def libres(self) -> dict[int, list[tuple[str, str]]]:
+        """Horas disponibles por día."""
+        if self.horarios:
+            return {d: _unir((f.desde, f.hasta) for f in self.horarios if f.dia == d) for d in range(1, 7)}
+        franjas = _unir(TURNOS[t] for t in self.turnos_efectivos())
+        todo = [("00:00", "23:59")]
+        return {d: todo if d == 6 and self.sabado_cualquier_turno else franjas for d in self.dias or range(1, 7)}
+
+    def admite(self, com: Comision, libres: dict | None = None) -> bool:
+        libres = self.libres() if libres is None else libres
+        return all(any(a <= c.inicio and c.fin <= b for a, b in libres.get(c.dia, []))
+                   for c in com.clases if c.sincronica)
 
 
 # ------------------------------------------------------------------ #
@@ -134,6 +164,7 @@ class Planificador:
         self.c = carrera
         self.m = carrera.materias
         self.prefs = prefs
+        self.libres = prefs.libres()
         self.aprobadas_ini = set(aprobadas) & set(self.m)
         self.oferta = oferta_de_carrera(carrera)
         per = periodo_actual()
@@ -145,6 +176,11 @@ class Planificador:
             self.inicio = (prefs.inicio_anio, prefs.inicio_semestre)
         else:  # por defecto se empieza en el semestre de la oferta publicada
             self.inicio = self.periodo
+
+    def con(self, **cambios) -> Planificador:
+        """El mismo alumno con otras preferencias."""
+        prefs = Preferencias(**{**self.prefs.model_dump(), **cambios})
+        return Planificador(self.c, self.aprobadas_ini, prefs)
 
     def _altura(self, mid, vistos) -> int:
         if mid in vistos:
@@ -173,12 +209,16 @@ class Planificador:
             return []
         conocidas = self.oferta.get(m.id) or horario_habitual(self.c, m)
         if conocidas:
-            return [(c, False) for c in conocidas if self.prefs.admite(c)]
+            return [(c, False) for c in conocidas if self.prefs.admite(c, self.libres)]
         if self.oferta and sem == self.periodo[1]:
             return []          # ese semestre no se dicta
         return [(SIN_HORARIO, True)] if self.prefs.permitir_sin_horario else []
 
     def prioridad(self, m: Materia, estrategia: str) -> tuple:
+        primero = {"anuales": not m.anual, "semestrales": m.anual}.get(self.prefs.prioridad, False)
+        return (primero, *self._orden(m, estrategia))
+
+    def _orden(self, m: Materia, estrategia: str) -> tuple:
         crit = (-self.altura[m.id], -self.desbloquea[m.id])
         itin = m.itinerario if m.itinerario is not None else 99
         if estrategia == "itinerario":
@@ -334,7 +374,9 @@ class Planificador:
                                      if not m["continuacion"])))
             agregar(self.planificar("camino_critico", excluir))
             intentos += 1
-        planes.sort(key=lambda p: (len(p["sin_ubicar"]), p["cantidad_semestres"]))
+        meta = self.prefs.meta()
+        planes.sort(key=lambda p: (len(p["sin_ubicar"]), bool(meta) and not objetivo.termina_en(p, meta),
+                                   p["cantidad_semestres"]))
         return planes[: self.prefs.alternativas]
 
 
@@ -353,10 +395,12 @@ def avance(carrera: Carrera, aprobadas: set[str]) -> dict:
 
 def planificar(carrera: Carrera, aprobadas: set[str], prefs: Preferencias) -> dict:
     p = Planificador(carrera, aprobadas, prefs)
+    planes = p.alternativas()
     return {
         "carrera": {"id": carrera.id, "nombre": carrera.nombre},
         "periodo_oferta": {"anio": p.periodo[0], "semestre": p.periodo[1]},
         "inicio": {"anio": p.inicio[0], "semestre": p.inicio[1]},
         "avance": avance(carrera, aprobadas),
-        "planes": p.alternativas(),
+        "objetivo": objetivo.evaluar(p, planes),
+        "planes": planes,
     }

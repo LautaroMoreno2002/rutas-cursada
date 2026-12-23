@@ -116,10 +116,13 @@ estudiante en archivos JSON. No necesita base de datos.
 
 ```bash
 python -m pip install -r requirements.txt
-python -m uvicorn api.main:app --reload --app-dir src
+python iniciar.py
 ```
 
-Los dos comandos se corren desde la raíz del repo. Los datos de la UNGS ya vienen en `src/data`. El `.env`
+`iniciar.py` levanta la API y abre la web en el navegador. Se corta con `Ctrl + C`. Para levantar solo la API:
+`python -m uvicorn api.main:app --reload --app-dir src`.
+
+Los comandos se corren desde la raíz del repo. Los datos de la UNGS ya vienen en `src/data`. El `.env`
 (copia de `.env.example`) solo hace falta para volver a scrapear.
 
 * Documentación interactiva (probar cada endpoint desde el navegador): http://localhost:8000/docs
@@ -187,13 +190,27 @@ POST /carreras/licenciatura-en-sistemas/planificar
     "trabaja": true,
     "turnos": ["noche"],
     "dias": [1, 2, 3, 4, 5, 6],
+    "prioridad": "anuales",
     "inicio_anio": 2027,
-    "inicio_semestre": 1
+    "inicio_semestre": 1,
+    "terminar_anio": 2030,
+    "terminar_semestre": 2
   }
 }
 ```
 
-`aprobadas` son las materias cursadas: regularizadas o aprobadas.
+`aprobadas` son las materias cursadas: regularizadas o aprobadas. Otras preferencias:
+
+| Campo | Qué hace |
+|---|---|
+| `horarios` | Horas libres de cada día: `[{"dia": 1, "desde": "18:00", "hasta": "22:00"}]`. Si hay alguna, reemplaza a `turnos` y `dias` |
+| `max_horas_semanales` | Tope de horas de cursada por semana |
+| `prioridad` | Qué entra primero en cada semestre: `anuales` (por defecto), `semestrales` o `ninguna` |
+| `terminar_anio`, `terminar_semestre` | Fecha para recibirse. Sin fecha, lo antes posible |
+
+Con una fecha, la respuesta trae `objetivo`: si se llega (`viable`) y, si no, los `motivos` y las `sugerencias`,
+que son cambios de preferencias ya probados. `imposible` indica que la fecha no se alcanza con ningún camino;
+si es `false`, ninguno de los caminos probados llega.
 
 Reglas: correlativas cursadas al inicio del semestre (y las 14 materias del Laboratorio Interdisciplinario),
 anuales en dos semestres seguidos con la misma comisión y **empezando siempre en un 1° semestre**, sin superposición horaria, dentro de los turnos y días

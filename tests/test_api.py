@@ -192,3 +192,61 @@ def test_nombres_parecidos_no_se_confunden():
     assert buscar("INTRODUCCIÓN A LA FÍSICA", "Introducción a la Logística") is None
     assert buscar("METODOLOGÍA DE LA INVESTIGACIÓN CUANTITATIVA", "Metodología de la Investigación Cualitativa") is None
     assert buscar("INGLÉS LECTOCOMPRENSIÓN I", "Inglés Lectocompensión I") == "Inglés Lectocompensión I"
+
+
+# ------------------------------------------------------------------ #
+# Prioridad, horarios exactos y fecha para recibirse
+# ------------------------------------------------------------------ #
+def _pedir(cliente, **prefs):
+    return cliente.post(f"{C}/planificar", json={"preferencias": prefs})
+
+
+def test_horarios_por_dia(cliente):
+    libres = {1: ("08:00", "12:00"), 3: ("17:30", "22:00"), 5: ("08:00", "22:00")}
+    horarios = [{"dia": d, "desde": a, "hasta": b} for d, (a, b) in libres.items()]
+    r = _pedir(cliente, horarios=horarios, turnos=["tarde"], dias=[2]).json()     # los horarios mandan
+    clases = [c for s in r["planes"][0]["semestres"] for m in s["materias"] for c in m["clases"] if c["inicio"]]
+    assert clases
+    for c in clases:
+        desde, hasta = libres[c["dia"]]
+        assert desde <= c["inicio"] and c["fin"] <= hasta
+    assert _pedir(cliente, horarios=[{"dia": 1, "desde": "20:00", "hasta": "18:00"}]).status_code == 422
+    assert _pedir(cliente, horarios=[{"dia": 1, "desde": "8", "hasta": "25:00"}]).status_code == 422
+
+
+def test_prioridad_de_las_anuales():
+    from api import datos
+    from api.planificador import Planificador, Preferencias
+    c = datos.carreras()["licenciatura-en-sistemas"]
+    anual = next(m for m in c.materias.values() if m.anual)
+    otra = next(m for m in c.materias.values() if not m.anual)
+
+    def antes(prioridad):
+        p = Planificador(c, set(), Preferencias(prioridad=prioridad))
+        return p.prioridad(anual, "camino_critico") < p.prioridad(otra, "camino_critico")
+    assert Preferencias().prioridad == "anuales"
+    assert antes("anuales") and not antes("semestrales")
+
+
+def test_fecha_para_recibirse(cliente):
+    assert _pedir(cliente).json()["objetivo"] is None
+    r = _pedir(cliente, max_materias=4, terminar_anio=2040).json()
+    assert r["objetivo"]["viable"] and not r["objetivo"]["motivos"]
+
+    o = _pedir(cliente, max_materias=4, terminar_anio=2027).json()["objetivo"]
+    assert not o["viable"] and o["imposible"] and "correlativas" in o["motivos"][0]
+
+    # con pocas materias por semestre no se llega: la sugerencia tiene que funcionar
+    pedido = {"max_materias": 2, "terminar_anio": 2033, "terminar_semestre": 2}
+    o = _pedir(cliente, **pedido).json()["objetivo"]
+    assert not o["viable"] and "por semestre" in o["motivos"][0] and o["sugerencias"]
+    for s in o["sugerencias"]:
+        assert _pedir(cliente, **{**pedido, **s["cambios"]}).json()["objetivo"]["viable"], s["texto"]
+
+    # una materia que solo se dicta un día que no puede: se sugiere ese horario
+    semana = [{"dia": d, "desde": "07:00", "hasta": "23:00"} for d in range(1, 6)]
+    o = _pedir(cliente, max_materias=4, terminar_anio=2033, horarios=semana).json()["objetivo"]
+    assert "Informática y Sociedad" in o["motivos"][0] and "sábado de 09:00 a 13:00" in o["sugerencias"][0]["texto"]
+
+    o = _pedir(cliente, terminar_anio=2020).json()["objetivo"]
+    assert "anterior" in o["motivos"][0]

@@ -22,7 +22,7 @@ const Datos = (() => {
     try {
       r = await fetch(API_BASE + ruta, { method: metodo, headers, body: cuerpo && JSON.stringify(cuerpo) });
     } catch (_) {
-      throw new Error(`No hay conexión con la API en ${API_BASE}. Levantala desde la raíz del repo con: python -m uvicorn api.main:app --app-dir src`);
+      throw new Error(`No hay conexión con la API en ${API_BASE}. Levantala desde la raíz del repo con: python iniciar.py`);
     }
     if (!r.ok) {
       const { detail } = await r.json().catch(() => ({}));
