@@ -75,7 +75,7 @@ def _unir(franjas) -> list[tuple[str, str]]:
 
 
 class Preferencias(BaseModel):
-    inicio_anio: int | None = Field(None, description="Por defecto, el semestre de la oferta cargada")
+    inicio_anio: int | None = Field(None, ge=2000, le=2100, description="Por defecto, el semestre de la oferta cargada")
     inicio_semestre: int | None = Field(None, ge=1, le=2)
     max_materias: int = Field(3, ge=1, le=8, description="Materias por semestre")
     max_horas_semanales: float | None = Field(None, ge=1, le=60)

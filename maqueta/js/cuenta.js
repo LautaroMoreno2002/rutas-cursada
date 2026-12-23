@@ -104,6 +104,20 @@ function leerPreferencias(form) {
   return res;
 }
 
+/** Semestre y año en que se empieza, desde el período de la oferta y hasta 10 años después. */
+const camposInicio = ({ anio, semestre }) => `
+  <fieldset class="campo"><legend>Empiezo en</legend><div class="dos-campos">
+    <select name="inicio_semestre" aria-label="Semestre">${[1, 2].map((s) =>
+      `<option value="${s}" ${s === semestre ? "selected" : ""}>${s}° semestre</option>`).join("")}</select>
+    <input type="number" name="inicio_anio" aria-label="Año" min="${anio}" max="${anio + 10}" step="1" value="${anio}" required></div></fieldset>`;
+/** Si la combinación ya pasó, ajusta el otro campo: el 1° de este año pasa al que viene, y este año vuelve al 2°. */
+function montarInicio(form, { anio, semestre }) {
+  const paso = () => +form.inicio_anio.value === anio && +form.inicio_semestre.value < semestre;
+  form.inicio_semestre.addEventListener("change", () => { if (paso()) form.inicio_anio.value = anio + 1; });
+  form.inicio_anio.addEventListener("input", () => { if (paso()) form.inicio_semestre.value = semestre; });
+}
+const leerInicio = (form) => ({ inicio_anio: +form.inicio_anio.value, inicio_semestre: +form.inicio_semestre.value });
+
 const normalizar = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 /** Filtra los [data-nombre] de `lista` con lo que se escribe en `input`. */
 function montarFiltro(input, lista) {
