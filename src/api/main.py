@@ -11,6 +11,7 @@ import base64
 import binascii
 import re
 import secrets
+from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -345,7 +346,7 @@ def ver_cuenta(u: dict = Depends(sesion.usuario_actual)):
     return usuarios.publico(u)
 
 
-@app.patch("/yo", tags=["Cuenta"], summary="Modificar nombre, email o carreras")
+@app.patch("/yo", tags=["Cuenta"], summary="Modificar nombre, email, carreras o cuánto dura una regularizada")
 def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_actual)):
     valores = cambios.model_dump(exclude_none=True)
     if "carreras" in valores:
@@ -403,6 +404,7 @@ def guardar_preferencias(prefs: Preferencias, u: dict = Depends(sesion.usuario_a
 class Cursadas(BaseModel):
     carrera_id: str
     materias: list[str] = Field(description="Todas las cursadas de esa carrera (ids o nombres). Reemplaza la lista anterior")
+    estado: Literal["regular", "aprobada"] = Field("regular", description="Cómo quedan las que se agregan")
 
 
 @app.put("/yo/cursadas", tags=["Cuenta"], summary="Informar las materias cursadas (regularizadas o aprobadas) de una carrera")
@@ -417,7 +419,23 @@ def guardar_cursadas(lote: Cursadas, u: dict = Depends(sesion.usuario_actual)):
                 if mats.get(mid, {}).get("estado") in ("aprobada", "regular"):
                     del mats[mid]
             elif mats.get(mid, {}).get("estado") not in ("aprobada", "regular"):
-                mats[mid] = MateriaUsuario(estado="regular").model_dump()
+                mats[mid] = MateriaUsuario(estado=lote.estado).model_dump()
+
+    return _modificar(u, aplicar)
+
+
+class Aprobar(BaseModel):
+    carrera_id: str
+
+
+@app.put("/yo/aprobadas", tags=["Cuenta"], summary="Pasar a aprobadas todas las regularizadas de una carrera")
+def aprobar_regularizadas(a: Aprobar, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(a.carrera_id)
+
+    def aplicar(x):
+        for mid, m in x.get("materias", {}).items():
+            if mid in c.materias and m.get("estado") == "regular":
+                m["estado"] = "aprobada"
 
     return _modificar(u, aplicar)
 
@@ -439,10 +457,10 @@ def quitar_materia(materia_id: str, u: dict = Depends(sesion.usuario_actual)):
     return _modificar(u, lambda x: x["materias"].pop(materia_id, None))
 
 
-@app.get("/yo/avance", tags=["Cuenta"], summary="Avance en cada una de mis carreras")
+@app.get("/yo/avance", tags=["Cuenta"], summary="Avance, promedio y finales pendientes en cada una de mis carreras")
 def avance_cuenta(u: dict = Depends(sesion.usuario_actual)):
     hechas = usuarios.cursadas(u)
-    return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas)}
+    return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas), **usuarios.notas(u, c.materias)}
             for c in (datos.carreras().get(cid) for cid in u["carreras"]) if c]
 
 

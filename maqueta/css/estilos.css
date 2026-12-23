@@ -130,6 +130,7 @@ nav a.activo { color: var(--ungs); background: var(--ungs-claro); }
 }
 .chip.ungs { background: var(--ungs-claro); color: var(--ungs-osc); border-color: transparent; }
 .chip.ok { background: var(--aprobada-bg); color: var(--aprobada); border-color: transparent; }
+.chip.regular { background: none; color: var(--aprobada); border: 1px dashed var(--aprobada); }
 .chip.info { background: var(--disponible-bg); color: var(--disponible); border-color: transparent; }
 .chip.alerta { background: var(--alerta-bg); color: var(--alerta); border-color: transparent; }
 .chip.error { background: var(--error-bg); color: var(--error); border-color: transparent; }
@@ -187,6 +188,9 @@ input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
 .tabla td { padding: 10px 12px; border-bottom: 1px solid var(--linea); vertical-align: top; }
 .tabla tr:last-child td { border-bottom: 0; }
 .tabla .chip { margin: 2px 2px 2px 0; }
+.tabla-notas td { vertical-align: middle; }
+.tabla-notas input { max-width: 110px; }
+.tabla-notas select { min-width: 130px; }
 .tabla-env { overflow: auto; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--tarjeta); }
 
 .barra-avance { height: 10px; border-radius: 99px; background: var(--bloqueada-bg); overflow: hidden; }
@@ -249,6 +253,7 @@ input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
 .nodo text { font-size: 12px; pointer-events: none; fill: var(--tinta); }
 .nodo .info { font-size: 10.5px; fill: var(--suave); }
 .nodo.aprobada rect { fill: var(--aprobada-bg); stroke: var(--aprobada); }
+.nodo.regular rect { fill: var(--tarjeta); stroke-dasharray: 5 3; }
 .nodo.disponible rect { fill: var(--disponible-bg); stroke: var(--disponible); }
 .nodo.bloqueada rect { fill: #fff; stroke: #cfd8de; }
 .nodo.bloqueada text { fill: var(--suave); }
@@ -396,6 +401,8 @@ details.pendientes summary { cursor: pointer; color: var(--ungs); font-weight: 6
   .apilable tr:last-child { border-bottom: 0; }
   .apilable td { padding: 2px 0; border: 0; }
   .apilable td[data-t]::before { content: attr(data-t) ": "; font-size: 12px; font-weight: 600; color: var(--suave); }
+  .tabla-notas td[data-t] { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; padding: 4px 0; }
+  .tabla-notas input { max-width: none; }
   .tabla-pendientes tr { display: flex; flex-wrap: wrap; column-gap: 14px; }
   .tabla-pendientes td.principal { order: -1; flex-basis: 100%; font-weight: 600; }
 }

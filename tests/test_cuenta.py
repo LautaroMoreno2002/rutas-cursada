@@ -159,3 +159,26 @@ def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
     u["recuperar"]["vence"] = "2020-01-01T00:00:00+00:00"
     archivo.write_text(json.dumps(u), encoding="utf-8")
     assert restablecer(otro).status_code == 422                                           # vencido
+
+
+def test_notas_y_finales(cliente, cuenta):
+    h, _ = cuenta
+
+    def notas():
+        a = cliente.get("/yo/avance", headers=h).json()[0]
+        return a["aprobadas"], a["finales_pendientes"], a["promedio"]
+
+    assert notas() == (0, 0, None)
+    cliente.put("/yo/cursadas", headers=h, json={"carrera_id": SISTEMAS, "materias": ["programacion-i"]})
+    m = cliente.put("/yo/cursadas", headers=h, json={"carrera_id": SISTEMAS, "estado": "aprobada",
+                                                     "materias": ["programacion-i", "algebra-lineal"]}).json()["materias"]
+    assert m["programacion-i"]["estado"] == "regular" and m["algebra-lineal"]["estado"] == "aprobada"   # solo las nuevas
+    assert cliente.put("/yo/materias/algebra-lineal", headers=h, json={"estado": "aprobada", "nota": 3}).status_code == 422
+    cliente.put("/yo/materias/algebra-lineal", headers=h, json={"estado": "aprobada", "nota": 7})
+    assert notas() == (1, 1, 7)
+    m = cliente.put("/yo/aprobadas", headers=h, json={"carrera_id": SISTEMAS}).json()["materias"]
+    assert m["programacion-i"]["estado"] == "aprobada" and m["algebra-lineal"]["nota"] == 7
+    cliente.put("/yo/materias/programacion-i", headers=h, json={"estado": "aprobada", "nota": 8})
+    assert notas() == (2, 0, 7.5)
+    assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 2}).json()["anios_regularidad"] == 2
+    assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 0}).json()["anios_regularidad"] == 0

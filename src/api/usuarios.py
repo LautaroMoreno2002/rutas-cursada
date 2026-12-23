@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field, StringConstraints
+from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from api import almacen, config
 from api.planificador import Preferencias
@@ -40,6 +40,7 @@ class UsuarioCambios(BaseModel):
     nombre: Nombre | None = None
     email: EmailStr | None = None
     carreras: Carreras | None = None
+    anios_regularidad: int | None = Field(None, ge=0, le=10, description="Cuántos años dura una regularizada. 0 = sin aviso")
 
 
 class MateriaUsuario(BaseModel):
@@ -48,6 +49,12 @@ class MateriaUsuario(BaseModel):
     anio: int | None = Field(None, ge=1990, le=2100)
     semestre: int | None = Field(None, ge=1, le=2)
     comision: str | None = None
+
+    @model_validator(mode="after")
+    def _aprobar(self):
+        if self.estado == "aprobada" and self.nota is not None and self.nota < 4:
+            raise ValueError("para aprobar, la nota tiene que ser 4 o más")
+        return self
 
 
 class ResenaNueva(BaseModel):
@@ -134,6 +141,15 @@ def cursadas(u: dict) -> set[str]:
     """Regularizadas o aprobadas: con cualquiera de las dos se puede cursar la siguiente.
     Se guardan por materia, así una materia compartida por dos carreras se informa una sola vez."""
     return {k for k, v in (u.get("materias") or {}).items() if v.get("estado") in ("aprobada", "regular")}
+
+
+def notas(u: dict, ids) -> dict:
+    """Aprobadas, regularizadas que esperan el final y promedio (sin aplazos) de esas materias."""
+    mats = [v for k, v in (u.get("materias") or {}).items() if k in ids]
+    aprobadas = [m for m in mats if m.get("estado") == "aprobada"]
+    con_nota = [m["nota"] for m in aprobadas if m.get("nota") is not None]
+    return {"aprobadas": len(aprobadas), "finales_pendientes": sum(m.get("estado") == "regular" for m in mats),
+            "con_nota": len(con_nota), "promedio": round(sum(con_nota) / len(con_nota), 2) if con_nota else None}
 
 
 # ------------------------------------------------------------------ #

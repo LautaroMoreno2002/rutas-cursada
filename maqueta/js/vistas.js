@@ -218,9 +218,9 @@ function svgArbol(nodos, aristas) {
   });
   nodos.forEach((n) => {
     const { x, y } = pos.get(n.id);
-    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual (1° sem.)" : ""}${n.requiere ? ` · ${n.requiere} cursadas` : ""}`;
-    p.push(`<g class="nodo ${n.estado}" data-id="${esc(n.id)}" tabindex="0" role="checkbox" aria-checked="${n.estado === "aprobada"}"
-      aria-label="${esc(n.nombre)}, ${n.estado === "aprobada" ? "cursada" : n.estado}"><title>${esc(n.nombre)}</title>
+    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual (1° sem.)" : ""}${n.requiere ? ` · ${n.requiere} cursadas` : ""}${n.regular ? " · debo el final" : ""}`;
+    p.push(`<g class="nodo ${n.estado}${n.regular ? " regular" : ""}" data-id="${esc(n.id)}" tabindex="0" role="checkbox" aria-checked="${n.estado === "aprobada"}"
+      aria-label="${esc(n.nombre)}, ${n.regular ? "regularizada" : n.estado}"><title>${esc(n.nombre)}</title>
       <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="9"/>
       ${partir(n.nombre, 28).map((l, i) => `<text x="${x + 9}" y="${y + 17 + i * 14}" font-weight="600">${esc(l)}</text>`).join("")}
       <text class="info" x="${x + 9}" y="${y + H - 7}">${esc(info)}</text></g>`);
@@ -233,7 +233,8 @@ Vistas.avance = (carreras, id, { nodos, aristas, av, disponibles, enPrimerSemest
   <div class="cabecera"><div><h1>Mi avance</h1>
     <p class="suave">Tocá las materias que ya tenés regularizadas o aprobadas (también se marcan sus correlativas).
       Para cursar la siguiente alcanza con tenerla regularizada.
-      ¿Preferís una lista? <a href="#/configuracion/materias/${esc(id)}">Marcalas en Configuración</a>.</p></div></div>
+      ¿Preferís una lista? <a href="#/configuracion/materias/${esc(id)}">Marcalas en Configuración</a>.
+      Las notas y los finales van en <a href="#/notas/${esc(id)}">Notas</a>.</p></div></div>
   <div class="avance-layout">
     <aside class="panel-avance">
       <div class="tarjeta pad">
@@ -243,7 +244,7 @@ Vistas.avance = (carreras, id, { nodos, aristas, av, disponibles, enPrimerSemest
           ${av.horas_aprobadas} de ${av.horas_totales} hs (${av.porcentaje_horas}%)</p>
         ${barraAvance(av)}
         <div class="leyenda" style="margin-top:14px">
-          <span class="chip ok">Cursada</span><span class="chip info">Disponible</span><span class="chip">Bloqueada</span>
+          <span class="chip ok">Aprobada</span><span class="chip regular">Regularizada</span><span class="chip info">Disponible</span><span class="chip">Bloqueada</span>
         </div>
       </div>
       <div class="tarjeta pad">

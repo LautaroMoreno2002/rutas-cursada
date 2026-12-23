@@ -216,7 +216,9 @@ Vistas.cuenta = (u, avances) => `
     </form>
     <div class="tarjeta pad"><h2>Mi avance</h2>
       ${avances.map((a) => `<div class="avance-carrera"><a href="#/avance/${esc(a.carrera_id)}"><b>${esc(a.carrera)}</b></a>
-        ${barraAvance(a)}<p class="suave">${a.materias_aprobadas} de ${a.materias_totales} materias · ${a.porcentaje_materias}%</p></div>`).join("")}
+        ${barraAvance(a)}<p class="suave">${a.materias_aprobadas} de ${a.materias_totales} materias · ${a.porcentaje_materias}%<br>
+          ${a.promedio === null ? "Sin notas cargadas" : `Promedio ${a.promedio.toLocaleString("es-AR")}`} · ${a.finales_pendientes} ${a.finales_pendientes === 1 ? "final pendiente" : "finales pendientes"} ·
+          <a href="#/notas/${esc(a.carrera_id)}">ver notas</a></p></div>`).join("")}
       <div class="botones"><a class="btn chico" href="#/configuracion/materias">Informar materias</a>
         <a class="btn chico" href="#/configuracion/carreras">Mis carreras</a></div>
     </div>
@@ -242,6 +244,55 @@ async function achicarFoto(archivo) {
   return lienzo.toDataURL("image/jpeg", 0.85);
 }
 
+/* ============================================================ notas y finales */
+Vistas.resumenNotas = (a) => [
+  [a.promedio === null ? "—" : a.promedio.toLocaleString("es-AR"), a.con_nota ? `Promedio de ${a.con_nota} con nota` : "Promedio (cargá tus notas)"],
+  [a.aprobadas, "Aprobadas"], [a.finales_pendientes, "Finales pendientes"], [a.materias_totales - a.materias_aprobadas, "Me falta cursar"],
+].map(([n, t]) => `<div class="tarjeta dato"><b class="num">${n}</b><span>${t}</span></div>`).join("");
+
+/** Cuándo vence una regularizada, contando `anios` desde el semestre en que se cursó. */
+function chipVence(m, anios, periodo) {
+  if (m.estado !== "regular" || !anios) return "";
+  if (!m.anio) return `<span class="tenue">Falta cuándo la cursaste</span>`;
+  const n = (x) => x.anio * 2 + x.semestre, faltan = n({ anio: m.anio + anios, semestre: m.semestre }) - n(periodo);
+  const cuando = `${m.semestre}° sem. ${m.anio + anios}`;
+  return faltan < 0 ? `<span class="chip error">Venció: ${cuando}</span>`
+    : `<span class="chip ${faltan <= 1 ? "alerta" : ""}">Vence: ${cuando}</span>`;
+}
+
+Vistas.notas = (carreras, det, u, periodo, avance) => {
+  const mias = det.plan_estudios.filter((m) => esCursada(u.materias[m.id])), anios = u.anios_regularidad || 0;
+  const semestres = [];
+  for (let a = periodo.anio; a >= periodo.anio - 15; a--) for (const s of [2, 1]) if (a < periodo.anio || s <= periodo.semestre) semestres.push([a, s]);
+  const fila = (m) => {
+    const x = u.materias[m.id], cuando = x.anio ? `${x.anio}-${x.semestre || 1}` : "";
+    const opciones = semestres.map(([a, s]) => [`${a}-${s}`, `${s}° sem. ${a}`]);
+    if (cuando && !opciones.some(([v]) => v === cuando)) opciones.push([cuando, `${x.semestre || 1}° sem. ${x.anio}`]);
+    return `<tr data-id="${esc(m.id)}"><td><b>${esc(m.nombre)}</b></td>
+      <td data-t="Estado"><select name="estado" aria-label="Estado de ${esc(m.nombre)}"><option value="regular">Regularizada, debo el final</option>
+        <option value="aprobada" ${x.estado === "aprobada" ? "selected" : ""}>Aprobada</option></select></td>
+      <td data-t="Nota"><input type="number" name="nota" min="4" max="10" step="0.01" placeholder="4 a 10" aria-label="Nota de ${esc(m.nombre)}"
+        value="${x.estado === "aprobada" ? x.nota ?? "" : ""}" ${x.estado === "aprobada" ? "" : "disabled"}></td>
+      <td data-t="La cursé en"><select name="cuando" aria-label="Cuándo cursaste ${esc(m.nombre)}"><option value="">—</option>${opciones.map(([v, t]) =>
+        `<option value="${v}" ${v === cuando ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+      <td class="vence">${chipVence(x, anios, periodo)}</td></tr>`;
+  };
+  return `
+  <div class="cabecera"><div><h1>Notas y finales</h1>
+    <p class="suave">Las que regularizaste y las que ya aprobaste. Se guarda solo.</p></div></div>
+  <div class="filtros">${selectorCarrera(carreras, det.id)}
+    <label class="campo"><span>Una regularizada me dura</span><select id="anios-regularidad"><option value="0">No avisar</option>${[1, 2, 3, 4, 5, 6].map((n) =>
+      `<option value="${n}" ${n === anios ? "selected" : ""}>${n} ${n === 1 ? "año" : "años"}</option>`).join("")}</select></label></div>
+  ${!mias.length ? `<div class="tarjeta vacio"><h2>Todavía no marcaste materias</h2><p>Primero indicá cuáles cursaste en esta carrera.</p>
+      <a class="btn primario" href="#/configuracion/materias/${esc(det.id)}">Marcar materias</a></div>`
+  : `<div class="datos-rapidos" id="resumen-notas">${avance ? Vistas.resumenNotas(avance) : ""}</div>
+  <div class="resumen-plan"><label class="interruptor"><input type="checkbox" id="solo-finales"> Ver solo los finales pendientes</label>
+    <button type="button" class="btn chico" id="btn-aprobar">Pasar todas a aprobadas</button></div>
+  <div class="tabla-env"><table class="tabla apilable tabla-notas"><thead><tr><th>Materia</th><th>Estado</th><th>Nota</th><th>La cursé en</th><th></th></tr></thead>
+    <tbody id="tabla-notas">${mias.map(fila).join("")}</tbody></table></div>
+  <p class="tenue" style="margin-top:10px">El promedio no cuenta aplazos. Cuánto dura una regularizada lo define la UNGS: confirmalo con tu instituto.</p>`}`;
+};
+
 /* ============================================================ configuración */
 const SECCIONES_CONFIG = [["materias", "Materias cursadas"], ["carreras", "Mis carreras"], ["horarios", "Preferencias"]];
 
@@ -252,7 +303,7 @@ Vistas.configuracion = (seccion, cuerpo) => `
   ${cuerpo}`;
 
 /** Lista para tildar, agrupada por el semestre que sugiere la UNGS. */
-Vistas.configMaterias = (carreras, det, cursadas) => {
+Vistas.configMaterias = (carreras, det, cursadas, marcarComo) => {
   const grupos = new Map();
   det.plan_estudios.forEach((m) => {
     const s = m.itinerario_semestre ?? 99;
@@ -264,7 +315,9 @@ Vistas.configMaterias = (carreras, det, cursadas) => {
   <div class="filtros">${selectorCarrera(carreras, det.id)}
     <label class="campo"><span>Materia</span><input type="search" id="filtro-materias" placeholder="Buscar…"></label></div>
   <p class="contador"><b class="num">${cursadas.size}</b> de ${det.plan_estudios.length} materias cursadas ·
-    <a href="#/avance/${esc(det.id)}">ver en el árbol</a> · <a href="#/planificar/${esc(det.id)}">planificar</a></p>
+    <a href="#/avance/${esc(det.id)}">ver en el árbol</a> · <a href="#/notas/${esc(det.id)}">cargar notas</a> · <a href="#/planificar/${esc(det.id)}">planificar</a></p>
+  <fieldset class="campo"><legend>Las que marque quedan como</legend><div class="segmentado">${[["regular", "Regularizadas"], ["aprobada", "Aprobadas"]].map(([k, t]) =>
+    `<label><input type="radio" name="marcar-como" value="${k}" ${k === marcarComo ? "checked" : ""}> ${t}</label>`).join("")}</div></fieldset>
   <div class="botones barra-materias"><button type="button" class="btn chico" id="btn-todas">Marcar todas</button>
     <button type="button" class="btn chico" id="btn-ninguna">Desmarcar todas</button></div>
   <div class="grupos-materias" id="lista-materias">${[...grupos].sort((a, b) => a[0] - b[0]).map(([s, lista]) => `
@@ -295,6 +348,8 @@ Vistas.configHorarios = (u, periodo) => `
 const AYUDA = [
   ["¿Qué materias marco como cursadas?", `Las que regularizaste (4 o más, aunque te falte el final) y las aprobadas. Con la correlativa
     regularizada ya podés cursar la siguiente. Se marcan en <a href="#/configuracion/materias">Configuración</a> o en el árbol de <a href="#/avance">Mi avance</a>.`],
+  ["¿Cómo cargo mis notas y veo qué finales debo?", `En <a href="#/notas">Notas</a>: pasá cada materia a "Aprobada" y poné la nota. Ahí tenés tu promedio y los finales pendientes.
+    Si elegís cuánto te dura una regularizada, te avisa cuándo vence cada una.`],
   ["¿Cómo agrego otra carrera?", `En <a href="#/configuracion/carreras">Configuración › Mis carreras</a>. Después la elegís en el selector de cada pantalla.`],
   ["¿Cómo armo mi plan?", `Entrá en <a href="#/planificar">Planificar</a>, ajustá horarios y cantidad de materias, y tocá "Armar caminos".
     Podés comparar los caminos y descargarlos en Excel.`],

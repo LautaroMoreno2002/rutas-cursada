@@ -67,7 +67,9 @@ const Datos = (() => {
     cambiarClave: (actual, nueva) => entrar("/yo/clave", { actual, nueva }, "PUT"),
     cambiarFoto: (foto) => json("/yo/foto", { foto }, "PUT"),
     guardarPreferencias: (p) => json("/yo/preferencias", p, "PUT"),
-    guardarCursadas: (carrera_id, materias) => json("/yo/cursadas", { carrera_id, materias }, "PUT"),
+    guardarCursadas: (carrera_id, materias, estado) => json("/yo/cursadas", { carrera_id, materias, estado }, "PUT"),
+    guardarMateria: (id, m) => json(`/yo/materias/${encodeURIComponent(id)}`, m, "PUT"),
+    aprobarRegularizadas: (carrera_id) => json("/yo/aprobadas", { carrera_id }, "PUT"),
     avance: () => json("/yo/avance"),
     // ---- carreras y oferta
     periodo: () => json("/oferta/periodo"),

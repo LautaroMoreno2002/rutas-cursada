@@ -4,6 +4,7 @@
 const Estado = {
   usuario: null,       // lo que devuelve GET /yo
   carrera: null,       // última carrera que se miró
+  marcarComo: "regular",   // cómo quedan las materias que se marcan: "regular" o "aprobada"
   cache: new Map(),
 };
 
@@ -59,17 +60,22 @@ function alternarCursada(det, id) {
   guardarCursadas(det, ids);
 }
 function guardarCursadas(det, ids) {
-  const mias = Estado.usuario.materias, n = ++guardados;
+  const mias = Estado.usuario.materias, estado = Estado.marcarComo;
   det.plan_estudios.forEach(({ id }) => {
-    if (!ids.has(id)) { if (esCursada(mias[id])) delete mias[id]; } else if (!esCursada(mias[id])) mias[id] = { estado: "regular" };
+    if (!ids.has(id)) { if (esCursada(mias[id])) delete mias[id]; } else if (!esCursada(mias[id])) mias[id] = { estado };
   });
-  cola = cola.then(() => Datos.guardarCursadas(det.id, [...ids]))
+  guardar(() => Datos.guardarCursadas(det.id, [...ids], estado));
+}
+/** Guarda en orden: cada pedido espera al anterior. `pedido` devuelve el usuario actualizado. */
+function guardar(pedido) {
+  const n = ++guardados;
+  return (cola = cola.then(pedido)
     .then((u) => { if (n === guardados) Estado.usuario = u; })
     .catch(async (e) => {
       if (e.status === 401) return cerrarSesion("Tu sesión venció. Ingresá de nuevo.");
       toast(`No se pudo guardar. ${e.message}`);
       try { Estado.usuario = await Datos.yo(); navegar({ arriba: false }); } catch (_) { /* sigue sin conexión */ }
-    });
+    }));
 }
 
 /** Para quien ya cursó casi todo: marca el plan entero y después saca las que le faltan. */
@@ -95,7 +101,8 @@ function calcularGrafo(base, det, cursadas, periodo) {
     // las anuales solo abren inscripción en el 1° semestre
     const espera = habilitada && m.regimen === "Anual" && periodo.semestre === 2;
     const estado = cursadas.has(n.id) ? "aprobada" : habilitada && !espera ? "disponible" : "bloqueada";
-    return { ...n, estado, espera, orden: m.orden, requiere: m.requiere_cantidad_materias };
+    const regular = Estado.usuario.materias[n.id]?.estado === "regular";
+    return { ...n, estado, regular, espera, orden: m.orden, requiere: m.requiere_cantidad_materias };
   });
   const suma = (lista) => lista.reduce((s, m) => s + (m.carga_total || 0), 0);
   const tot = det.plan_estudios, ok = tot.filter((m) => cursadas.has(m.id)), hT = suma(tot), hA = suma(ok);
@@ -170,6 +177,43 @@ const rutas = {
         n.addEventListener("mouseleave", () => marcar(false));
         n.addEventListener("focus", () => marcar(true));
         n.addEventListener("blur", () => marcar(false));
+      });
+    } };
+  },
+
+  async notas(id) {
+    id = await carreraConPlan(id);
+    await cola;       // que el promedio incluya lo último que se marcó
+    const [carreras, det, periodo, avances] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual(), Datos.avance()]);
+    return { html: Vistas.notas(carreras, det, Estado.usuario, periodo, avances.find((a) => a.carrera_id === id)), seccion: "notas", montar() {
+      $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/notas/${e.target.value}`));
+      $("#anios-regularidad")?.addEventListener("change", async (e) => {
+        const anios_regularidad = +e.target.value;
+        await guardar(() => Datos.cambiarCuenta({ anios_regularidad }));
+        navegar({ arriba: false });
+      });
+      $("#btn-aprobar")?.addEventListener("click", async () => {
+        if (!confirm("¿Pasar a aprobadas todas las regularizadas de esta carrera?")) return;
+        await guardar(() => Datos.aprobarRegularizadas(id));
+        navegar({ arriba: false });
+      });
+      const tabla = $("#tabla-notas");
+      if (!tabla) return;
+      const filtrar = () => $$("tr", tabla).forEach((f) => f.classList.toggle("oculto", $("#solo-finales").checked && $("[name=estado]", f).value !== "regular"));
+      $("#solo-finales").addEventListener("change", filtrar);
+      tabla.addEventListener("change", async (e) => {
+        const fila = e.target.closest("tr"), mid = fila.dataset.id, campo = (n) => $(`[name=${n}]`, fila);
+        campo("nota").disabled = campo("estado").value !== "aprobada";
+        if (!campo("nota").reportValidity()) return;
+        const [anio, semestre] = campo("cuando").value.split("-").map(Number);
+        const m = { ...Estado.usuario.materias[mid], estado: campo("estado").value, anio: anio || null, semestre: semestre || null,
+                    nota: campo("nota").disabled || !campo("nota").value ? null : +campo("nota").value };
+        if (campo("nota").disabled) campo("nota").value = "";
+        await guardar(() => Datos.guardarMateria(mid, m));
+        const nuevo = (await Datos.avance()).find((a) => a.carrera_id === id);
+        if (!tabla.isConnected) return;
+        if (nuevo) $("#resumen-notas").innerHTML = Vistas.resumenNotas(nuevo);
+        $(".vence", fila).innerHTML = chipVence(Estado.usuario.materias[mid] || {}, Estado.usuario.anios_regularidad, periodo);
       });
     } };
   },
@@ -299,7 +343,7 @@ const rutas = {
     }
     id = await carreraConPlan(id);
     const [carreras, det] = await Promise.all([carrerasDelSelector(id), detalle(id)]);
-    return { html: Vistas.configuracion("materias", Vistas.configMaterias(carreras, det, cursadasDe(det))), seccion: "configuracion", montar() {
+    return { html: Vistas.configuracion("materias", Vistas.configMaterias(carreras, det, cursadasDe(det), Estado.marcarComo)), seccion: "configuracion", montar() {
       const lista = $("#lista-materias");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/configuracion/materias/${e.target.value}`));
       montarFiltro($("#filtro-materias"), lista);
@@ -311,6 +355,7 @@ const rutas = {
           $("input:not(:checked)", b.closest("fieldset")) ? "marcar todas" : "desmarcar"));
       };
       pintar();
+      $$("[name=marcar-como]").forEach((r) => r.addEventListener("change", () => (Estado.marcarComo = r.value)));
       lista.addEventListener("change", (e) => { alternarCursada(det, e.target.value); pintar(); });
       $("#btn-todas").addEventListener("click", () => marcarTodas(det) && pintar());
       $("#btn-ninguna").addEventListener("click", () => desmarcarTodas(det) && pintar());

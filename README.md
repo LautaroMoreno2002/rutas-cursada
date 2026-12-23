@@ -165,9 +165,10 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | POST | `/auth/olvide` · `/auth/restablecer` | Pedir por email un código (vence en 15 minutos) · elegir otra contraseña con el código |
 | GET/PATCH/DELETE | `/yo` 🔒 | Mis datos: ver / modificar nombre, email y carreras / borrar la cuenta |
 | PUT | `/yo/clave` · `/yo/foto` · `/yo/preferencias` 🔒 | Cambiar contraseña · foto · horarios |
-| PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera |
+| PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera. `estado`: cómo quedan las nuevas (`regular` o `aprobada`) |
+| PUT | `/yo/aprobadas` 🔒 | Pasar a aprobadas todas las regularizadas de una carrera |
 | PUT/DELETE | `/yo/materias/{materia}` 🔒 | Una materia con detalle: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre` |
-| GET | `/yo/avance` 🔒 | % de avance en cada una de mis carreras |
+| GET | `/yo/avance` 🔒 | % de avance, promedio y finales pendientes en cada una de mis carreras |
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
