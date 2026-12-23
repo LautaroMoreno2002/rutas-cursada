@@ -1,0 +1,117 @@
+# Publicar la web
+
+Es un solo programa que entrega la web y la API, y guarda todo en una base de datos. El código es el mismo en todos lados:
+lo único que cambia es la configuración, sobre todo `DATABASE_URL`.
+
+| Dónde | Base de datos | `DATABASE_URL` |
+|---|---|---|
+| Tu PC | SQLite (un archivo, sin instalar nada) | vacía |
+| VPS | MySQL o MariaDB. Si el servidor no tiene, SQLite | la completa el instalador |
+| Render o Vercel | PostgreSQL, por ejemplo [Neon](https://neon.com) | la que da el proveedor |
+
+Las tablas, las carreras y la oferta se cargan solas al arrancar.
+
+## En tu PC
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+```bash
+python iniciar.py
+```
+
+Se abre en http://localhost:8000. Las cuentas quedan en `src/data/rutas.db`. Si usaste la versión anterior, que guardaba
+archivos en `src/data/usuarios`, las cuentas pasan solas a la base la primera vez.
+
+## En un VPS (Ubuntu o Debian)
+
+Puede compartir el servidor con otros sitios: usa su propio puerto (8000, cerrado hacia afuera), su propia base con su propio
+usuario y su propio servicio. En Caddy agrega un bloque al final, sin tocar los demás. Ocupa unos 100 MB de memoria.
+
+1. Crear un subdominio que apunte a la IP del servidor. En [DuckDNS](https://www.duckdns.org): escribir el nombre,
+   **add domain**, y poner la IP del servidor en **current ip**.
+2. Entrar al servidor por SSH y bajar el repo:
+
+   ```bash
+   git clone https://github.com/LautaroMoreno2002/rutas-cursada.git ~/rutas-cursada
+   ```
+
+3. Instalar, con tu subdominio en lugar del ejemplo:
+
+   ```bash
+   cd ~/rutas-cursada && bash despliegue/instalar.sh TU-SUBDOMINIO.duckdns.org
+   ```
+
+El instalador crea la base y su usuario en MySQL (con una contraseña al azar que queda en `.env`), el servicio
+`rutas-cursada`, que arranca solo con el servidor, y el bloque de Caddy, que consigue el certificado HTTPS. Se puede correr de
+nuevo sin problema. Si el puerto está ocupado, avisa: `PUERTO=8010 bash despliegue/instalar.sh ...`.
+
+| Para | Comando, desde `~/rutas-cursada` |
+|---|---|
+| Actualizar a la última versión | `bash despliegue/actualizar.sh` |
+| Ver qué pasa | `journalctl -u rutas-cursada -n 50 --no-pager` |
+| Ver qué hay en la base | `.venv/bin/python src/db/db.py` |
+| Hacer un respaldo | `bash despliegue/respaldo.sh` |
+| Aplicar cambios del `.env` | `sudo systemctl restart rutas-cursada` |
+
+**Respaldo automático**: `crontab -e` y agregar esta línea (todos los días a las 6:45 UTC; quedan los últimos 14 en
+`~/respaldos-rutas`). Conviene bajar alguno a tu PC cada tanto.
+
+```
+45 6 * * * bash $HOME/rutas-cursada/despliegue/respaldo.sh
+```
+
+**Sacarla del servidor**: `sudo systemctl disable --now rutas-cursada`, borrar su bloque de `/etc/caddy/Caddyfile` y
+`sudo systemctl reload caddy`.
+
+## En Render
+
+1. Crear una base gratis en [Neon](https://neon.com) y copiar la dirección que empieza con `postgresql://`.
+2. En Render: **New > Blueprint**, elegir el repo y pegar esa dirección en `DATABASE_URL`. Lo demás sale de `render.yaml`.
+
+No dejes `DATABASE_URL` vacía: el plan gratis borra los archivos en cada reinicio, y con ellos las cuentas. En ese plan la web se
+duerme sin visitas y la primera carga tarda. Además no permite enviar emails por SMTP.
+
+## En Vercel
+
+1. Crear la base en Neon, igual que arriba.
+2. En Vercel: **Add New > Project**, elegir el repo y, en **Environment Variables**, cargar `DATABASE_URL`. Después, **Deploy**.
+
+La oferta no se puede actualizar desde el servidor (los procesos largos se cortan): ver la sección siguiente.
+
+## Configuración
+
+Va en `.env` (PC y VPS) o en el panel del hosting. Ninguna es obligatoria en una PC. Están explicadas en `.env.example`.
+
+| Variable | Para qué |
+|---|---|
+| `DATABASE_URL` | Qué base usar |
+| `SMTP_HOST`, `SMTP_USUARIO`, `SMTP_CLAVE` | Mandar el código de "Olvidé mi contraseña". Sin esto, el código queda en el registro del servidor |
+| `ADMIN_TOKEN` | Clave para actualizar la oferta y las carreras por la API |
+| `CORS_ORIGENES` | Solo si la web se publica en otra dirección que la API |
+
+## Actualizar la oferta cada semestre
+
+Se hace en tu PC y se publica con git, así sirve para cualquier hosting:
+
+1. Con `python -m pip install -r requirements-dev.txt` instalado, correr desde `src/` `python scrapper/extractor-periodo.py` y
+   `python scrapper/leer-periodo.py`, con un `.env` copiado de `.env.example`.
+2. Poner el año y el semestre en `src/data/periodo_meta.json`.
+3. Subir los cambios de `src/data` y actualizar el servidor. Al arrancar carga los archivos que cambiaron; las cuentas no se tocan.
+
+## Mudarse o restaurar un respaldo
+
+`copiar` pasa todo, con cuentas y rutas, de la base configurada a otra **vacía**, sea del tipo que sea:
+
+```bash
+python src/db/db.py copiar "postgresql://usuario:clave@servidor/base"
+```
+
+Un respaldo es un archivo SQLite. Para restaurarlo se copia al revés, indicando el archivo como origen:
+
+```bash
+DATABASE_URL="sqlite:////home/ubuntu/respaldos-rutas/ARCHIVO.db" .venv/bin/python src/db/db.py copiar "mysql://usuario:clave@127.0.0.1:3306/base_vacia"
+```
+
+Nunca subas al repo el `.env`, `src/data/rutas.db` ni los respaldos: tienen contraseñas o datos de las cuentas.

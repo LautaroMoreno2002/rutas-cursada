@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -74,10 +75,15 @@ def conectar(url) -> Engine:
         opciones = {"prepare_threshold": None} if tipo == "postgresql" else {"charset": "utf8mb4"}
         motor = create_engine(url, connect_args=opciones, pool_size=3, max_overflow=4, pool_pre_ping=True, pool_recycle=280,
                               isolation_level="READ COMMITTED")
-    try:
-        metadata.create_all(motor)
-    except DatabaseError:           # otro proceso las estaba creando a la vez
-        metadata.create_all(motor)
+        motor.connect().close()         # si no se puede conectar, el error es este
+    for quedan in range(9, -1, -1):
+        try:
+            metadata.create_all(motor)
+            break
+        except DatabaseError:           # otro proceso las está creando a la vez: enseguida van a estar
+            if not quedan:
+                raise
+            time.sleep(0.3)
     return motor
 
 

@@ -1,7 +1,7 @@
 # Front
 
 Web de Rutas de Cursada, hecha con HTML, CSS y JavaScript sin dependencias ni build. Toda la información sale de la
-API (`src/api`).
+API (`src/api`), que también entrega estos archivos: web y API tienen la misma dirección.
 
 ## Cómo usarla
 
@@ -13,20 +13,20 @@ Desde la raíz del repo:
    python -m pip install -r requirements.txt
    ```
 
-2. Levantar la API y abrir la web. Dejar esa terminal abierta:
+2. Levantar todo y abrir la web en http://localhost:8000. Dejar esa terminal abierta:
 
    ```bash
    python iniciar.py
    ```
 
-3. Crear una cuenta. Mientras la API esté levantada, `maqueta/index.html` también se abre con doble clic.
+3. Crear una cuenta.
+
+Para publicarla en internet, ver [`DESPLIEGUE.md`](../DESPLIEGUE.md).
 
 ## Cargar datos
 
 Los datos de la UNGS ya vienen en `src/data`: 31 carreras y la oferta del 2° semestre 2026. Para actualizarlos, ver
 "Scraping desde la API" en el [README principal](../README.md).
-
-Si la API corre en otra dirección, cambiar `API_BASE` en `js/datos.js`.
 
 ## Pantallas
 
@@ -50,7 +50,7 @@ Sin sesión solo se ven el ingreso, el registro y la recuperación de la contras
 
 - **Cursada** quiere decir regularizada o aprobada: para cursar la siguiente alcanza con tener la correlativa
   regularizada.
-- Las cuentas y lo que se marca se guardan en la API (`src/data/usuarios`). En el navegador queda solo la sesión.
+- Las cuentas y lo que se marca se guardan en la base de datos. En el navegador queda solo la sesión.
 
 ## Código
 

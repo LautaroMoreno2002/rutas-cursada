@@ -36,7 +36,7 @@ async def al_iniciar(_app):
     """Crea las tablas y carga los datos antes del primer pedido. Si la base no responde, se ve acá."""
     datos.preparar()
     if n := usuarios.importar_json():
-        print(f"Se pasaron {n} cuentas de src/data/usuarios a la base de datos", flush=True)
+        print(f"Cuentas pasadas de src/data/usuarios a la base de datos: {n}", flush=True)
     yield
 
 
