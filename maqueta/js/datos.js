@@ -59,6 +59,8 @@ const Datos = (() => {
     olvidarSesion: () => guardarToken(null),
     registrar: (datos) => entrar("/auth/registro", datos),
     ingresar: (email, clave) => entrar("/auth/login", { email, clave }),
+    pedirCodigo: (email) => json("/auth/olvide", { email }),
+    restablecer: (email, codigo, nueva) => entrar("/auth/restablecer", { email, codigo, nueva }),
     salir: () => pedir("/auth/salir", undefined, "POST").catch(() => {}).finally(() => guardarToken(null)),
     yo: () => json("/yo"),
     cambiarCuenta: (cambios) => json("/yo", cambios, "PATCH"),

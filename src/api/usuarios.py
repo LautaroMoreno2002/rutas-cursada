@@ -87,8 +87,8 @@ def por_email(email: str) -> dict | None:
 
 
 def publico(u: dict) -> dict:
-    """Lo que ve el propio usuario: todo menos la contraseña cifrada y las sesiones."""
-    return {k: v for k, v in u.items() if k not in ("clave", "sesiones")}
+    """Lo que ve el propio usuario: todo menos la contraseña, las sesiones y el código para recuperarla."""
+    return {k: v for k, v in u.items() if k not in ("clave", "sesiones", "recuperar")}
 
 
 def obtener(uid: str) -> dict | None:

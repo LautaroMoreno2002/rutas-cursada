@@ -346,6 +346,19 @@ async function rutaSinSesion(ruta) {
       });
     } };
   }
+  if (ruta === "olvide") return { html: Vistas.olvide(), montar() {
+    alEnviar($("#form-olvide"), async (f) => {
+      const email = f.email.value.trim(), { por_email } = await Datos.pedirCodigo(email);
+      $("#contenido").innerHTML = Vistas.restablecer(email, por_email);
+      $("#otro-codigo").addEventListener("click", () => navegar());
+      $("#form-restablecer").codigo.focus();
+      alEnviar($("#form-restablecer"), async (g) => {
+        Estado.usuario = await Datos.restablecer(email, g.codigo.value, g.nueva.value);
+        toast("Contraseña cambiada. Ya estás adentro.");
+        location.hash = "#/";
+      });
+    });
+  } };
   return { html: Vistas.ingresar(), montar() {
     alEnviar($("#form-ingresar"), async (f) => {
       Estado.usuario = await Datos.ingresar(f.email.value, f.clave.value);
@@ -387,7 +400,7 @@ async function navegar({ arriba = true } = {}) {
     if (!Estado.usuario && Datos.haySesion()) {
       try { Estado.usuario = await Datos.yo(); } catch (e) { if (e.status !== 401) throw e; Datos.olvidarSesion(); }
     }
-    if (Estado.usuario && ruta === "registro") { clearTimeout(aviso); location.hash = "#/"; return; }
+    if (Estado.usuario && ["registro", "olvide"].includes(ruta)) { clearTimeout(aviso); location.hash = "#/"; return; }
     const fn = Object.hasOwn(rutas, ruta) ? rutas[ruta] : rutas.inicio;
     vista = Estado.usuario ? await fn(...args.map(decodeURIComponent)) : await rutaSinSesion(ruta);
   } catch (e) {

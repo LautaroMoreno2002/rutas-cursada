@@ -30,12 +30,13 @@ Si la API corre en otra dirección, cambiar `API_BASE` en `js/datos.js`.
 
 ## Pantallas
 
-Sin sesión solo se ven el ingreso y el registro.
+Sin sesión solo se ven el ingreso, el registro y la recuperación de la contraseña.
 
 | Ruta | Qué muestra |
 |---|---|
 | `#/` | Mis carreras y todas las demás, con buscador |
 | `#/registro` | Crear cuenta: datos, carreras y horarios |
+| `#/olvide` | Recuperar la contraseña con un código |
 | `#/carrera/{id}` | Resumen, plan con correlativas e itinerarios |
 | `#/avance/{id}` | Árbol de correlativas: clic para marcar lo cursado, % de avance y lo que se puede cursar |
 | `#/planificar/{id}` | Caminos por semestre con grilla semanal y descarga del Excel |

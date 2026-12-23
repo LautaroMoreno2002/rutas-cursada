@@ -12,11 +12,11 @@ import binascii
 import re
 import secrets
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api import config, datos, scraping, sesion, usuarios
+from api import config, correo, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
 from api.planificador import Preferencias, avance, planificar
@@ -292,6 +292,45 @@ def ingresar(i: Ingreso):
     return _con_token(u)
 
 
+class PedidoCodigo(BaseModel):
+    email: str = Field(max_length=254)
+
+
+def _mandar_codigo(email: str) -> None:
+    u = usuarios.por_email(email)
+    codigo = sesion.nuevo_codigo(u["id"]) if u else None
+    if codigo:
+        correo.enviar(u["email"], "Código para cambiar tu contraseña", (
+            f"Hola, {u['nombre']}:\n\nTu código para elegir una contraseña nueva en Rutas de Cursada es\n\n"
+            f"    {codigo[:4]}-{codigo[4:]}\n\nVence en {sesion.MINUTOS_CODIGO} minutos. "
+            "Si no lo pediste, ignorá este mensaje: tu contraseña no cambió."))
+
+
+@app.post("/auth/olvide", tags=["Cuenta"], status_code=202, summary="Pedir por email un código para recuperar la contraseña")
+def olvide_clave(p: PedidoCodigo, tareas: BackgroundTasks):
+    # se busca y se envía después de responder: la respuesta no revela si el email tiene cuenta
+    tareas.add_task(_mandar_codigo, p.email.strip())
+    return {"por_email": correo.configurado()}
+
+
+class ClaveNueva(PedidoCodigo):
+    codigo: str = Field(max_length=20)
+    nueva: Clave
+
+
+@app.post("/auth/restablecer", tags=["Cuenta"], summary="Elegir otra contraseña con el código recibido (cierra las sesiones)")
+def restablecer_clave(c: ClaveNueva):
+    u = usuarios.por_email(c.email.strip())
+    if not u or not sesion.codigo_valido(u, c.codigo):
+        raise HTTPException(422, "El código no es correcto o ya venció. Podés pedir otro")
+    return _con_token(_cambiar_clave(u, c.nueva))
+
+
+def _cambiar_clave(u: dict, nueva: str) -> dict:
+    cifrada = sesion.cifrar(nueva)
+    return usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={}, recuperar=None))
+
+
 @app.post("/auth/salir", tags=["Cuenta"], status_code=204, summary="Cerrar la sesión", dependencies=[Depends(sesion.cerrar)])
 def salir():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -318,7 +357,7 @@ def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_act
         otro = usuarios.por_email(valores["email"])
         if otro and otro["id"] != u["id"]:
             raise HTTPException(409, "Ya hay una cuenta con ese email")
-        return _modificar(u, lambda x: x.update(valores))
+        return _modificar(u, lambda x: x.update(valores, recuperar=None))     # el código fue a la casilla anterior
 
 
 @app.delete("/yo", tags=["Cuenta"], status_code=204, summary="Borrar mi cuenta")
@@ -336,8 +375,7 @@ class CambioClave(BaseModel):
 def cambiar_clave(c: CambioClave, u: dict = Depends(sesion.usuario_actual)):
     if not sesion.coincide(c.actual, u["clave"]):
         raise HTTPException(422, "La contraseña actual no es correcta")
-    cifrada = sesion.cifrar(c.nueva)
-    return _con_token(usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={})))
+    return _con_token(_cambiar_clave(u, c.nueva))
 
 
 class Foto(BaseModel):

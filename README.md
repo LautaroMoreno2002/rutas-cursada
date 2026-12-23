@@ -162,6 +162,7 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
 | POST | `/auth/registro` | Crear cuenta: `nombre`, `email`, `clave`, `carreras`, `preferencias`. Devuelve el token |
 | POST | `/auth/login` · `/auth/salir` | Ingresar (devuelve el token) · cerrar la sesión |
+| POST | `/auth/olvide` · `/auth/restablecer` | Pedir por email un código (vence en 15 minutos) · elegir otra contraseña con el código |
 | GET/PATCH/DELETE | `/yo` 🔒 | Mis datos: ver / modificar nombre, email y carreras / borrar la cuenta |
 | PUT | `/yo/clave` · `/yo/foto` · `/yo/preferencias` 🔒 | Cambiar contraseña · foto · horarios |
 | PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera |
@@ -176,6 +177,9 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
 sal propia; del token solo se guarda el hash.
+
+Para que los códigos lleguen por email hay que completar los `SMTP_*` del `.env` (ver `.env.example`). Sin eso, el
+código aparece en la terminal de la API.
 
 En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
 

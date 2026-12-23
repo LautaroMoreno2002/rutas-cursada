@@ -125,3 +125,37 @@ def test_borrar_cuenta(cliente, cuenta):
     assert cliente.delete("/yo", headers=h).status_code == 204
     assert cliente.get("/yo", headers=h).status_code == 401
     assert cliente.post("/auth/registro", json=datos).status_code == 201    # el email queda libre
+
+
+def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
+    from api import correo, sesion
+    h, datos = cuenta
+    enviados = []
+    monkeypatch.setattr(correo, "enviar", lambda destino, asunto, texto: enviados.append((destino, texto)))
+
+    def restablecer(codigo, nueva="clave-nueva"):
+        return cliente.post("/auth/restablecer", json={"email": datos["email"], "codigo": codigo, "nueva": nueva})
+
+    assert restablecer("ABCD-2345").status_code == 422                                    # nadie lo pidió
+    existe = cliente.post("/auth/olvide", json={"email": datos["email"].upper()})
+    nadie = cliente.post("/auth/olvide", json={"email": "nadie@example.com"})
+    assert existe.status_code == nadie.status_code == 202 and existe.json() == nadie.json()
+    cliente.post("/auth/olvide", json={"email": datos["email"]})
+    assert [d for d, _ in enviados] == [datos["email"]]                                   # uno por minuto, y a nadie más
+    codigo = next(x.strip() for x in enviados[0][1].splitlines() if x.startswith("    "))
+
+    yo = cliente.get("/yo", headers=h).json()
+    archivo = datos_dir / "usuarios" / f"{yo['id']}.json"
+    assert "recuperar" not in yo and codigo.replace("-", "") not in archivo.read_text(encoding="utf-8")
+    assert restablecer("ABCD-2345").status_code == 422 and restablecer(codigo, "corta").status_code == 422
+    r = restablecer(codigo.lower().replace("-", " "))
+    assert r.status_code == 200 and "recuperar" not in r.json()["usuario"]
+    assert cliente.get("/yo", headers=h).status_code == 401                               # cierra las otras sesiones
+    assert cliente.get("/yo", headers={"Authorization": f"Bearer {r.json()['token']}"}).status_code == 200
+    assert restablecer(codigo).status_code == 422                                         # sirve una sola vez
+
+    otro = sesion.nuevo_codigo(yo["id"])
+    u = json.loads(archivo.read_text(encoding="utf-8"))
+    u["recuperar"]["vence"] = "2020-01-01T00:00:00+00:00"
+    archivo.write_text(json.dumps(u), encoding="utf-8")
+    assert restablecer(otro).status_code == 422                                           # vencido

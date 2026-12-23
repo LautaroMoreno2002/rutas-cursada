@@ -16,6 +16,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from api import usuarios
 
 DIAS_SESION = 30
+MINUTOS_CODIGO = 15
+LETRAS_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # sin las que se confunden: 0 y O, 1, I y L
 _bearer = HTTPBearer(auto_error=False, description="Token que devuelven /auth/registro y /auth/login")
 
 
@@ -47,6 +49,28 @@ def abrir(uid: str) -> str:
 
     usuarios.modificar(uid, aplicar)
     return f"{uid}.{secreto}"
+
+
+def nuevo_codigo(uid: str) -> str | None:
+    """Código para recuperar la contraseña. Se guarda cifrado, sirve una vez y vence en minutos.
+    None si el anterior tiene menos de un minuto, para no llenar de emails la casilla."""
+    codigo, ahora = "".join(secrets.choice(LETRAS_CODIGO) for _ in range(8)), datetime.now(timezone.utc)
+    cifrado, creado = cifrar(codigo), []
+
+    def aplicar(u):
+        if (u.get("recuperar") or {}).get("pedido", "") < (ahora - timedelta(minutes=1)).isoformat():
+            u["recuperar"] = {"codigo": cifrado, "pedido": ahora.isoformat(),
+                              "vence": (ahora + timedelta(minutes=MINUTOS_CODIGO)).isoformat()}
+            creado.append(codigo)
+
+    usuarios.modificar(uid, aplicar)
+    return creado[0] if creado else None
+
+
+def codigo_valido(u: dict, codigo: str) -> bool:
+    r = u.get("recuperar")
+    limpio = "".join(c for c in codigo.upper() if c.isalnum())
+    return bool(r) and r["vence"] > datetime.now(timezone.utc).isoformat() and coincide(limpio, r["codigo"])
 
 
 def _separar(cred: HTTPAuthorizationCredentials | None) -> tuple[str, str]:

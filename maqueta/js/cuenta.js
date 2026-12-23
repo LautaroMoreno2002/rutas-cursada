@@ -128,20 +128,49 @@ function alEnviar(form, accion) {
 const errorForm = `<p class="error-form" role="alert"></p>`;
 
 /* ============================================================ ingreso y registro */
-Vistas.ingresar = () => `
+const pantallaAcceso = (formulario) => `
   <div class="acceso">
     <div class="acceso-texto"><img src="img/ungs-logo-blanco.svg" alt="Universidad Nacional de General Sarmiento"><h1>Armá tu camino hasta el título</h1>
       <p class="lead">Marcá lo que ya cursaste y te proponemos qué cursar cada semestre en la UNGS,
         según tus horarios y sin superposiciones.</p></div>
+    ${formulario}
+  </div>`;
+
+Vistas.ingresar = () => pantallaAcceso(`
     <form class="tarjeta pad" id="form-ingresar">
       <h2>Ingresar</h2>
       <label class="campo"><span>Email</span><input type="email" name="email" autocomplete="username" required></label>
       <label class="campo"><span>Contraseña</span><input type="password" name="clave" autocomplete="current-password" required></label>
       ${errorForm}
       <button type="submit" class="btn primario ancho">Ingresar</button>
+      <p class="suave centrado"><a href="#/olvide">Olvidé mi contraseña</a></p>
       <p class="suave centrado">¿No tenés cuenta? <a href="#/registro">Registrate</a></p>
-    </form>
-  </div>`;
+    </form>`);
+
+/** Dos pasos: pedir el código y, con el email ya cargado, elegir la contraseña nueva. */
+Vistas.olvide = () => pantallaAcceso(`
+    <form class="tarjeta pad" id="form-olvide">
+      <h2>Recuperar la contraseña</h2>
+      <p class="suave parrafo">Te mandamos un código para elegir una nueva.</p>
+      <label class="campo"><span>Email de tu cuenta</span><input type="email" name="email" autocomplete="username" required></label>
+      ${errorForm}
+      <button type="submit" class="btn primario ancho">Enviar código</button>
+      <p class="suave centrado"><a href="#/">Volver a ingresar</a></p>
+    </form>`);
+Vistas.restablecer = (email, porEmail) => pantallaAcceso(`
+    <form class="tarjeta pad" id="form-restablecer">
+      <h2>Elegí tu contraseña nueva</h2>
+      <p class="suave parrafo">${porEmail
+        ? `Si <b>${esc(email)}</b> tiene una cuenta, le llega un código en unos minutos. Revisá también el correo no deseado.`
+        : "Esta API no tiene un email configurado: si la cuenta existe, el código aparece en la terminal donde la levantaste."}</p>
+      <input type="email" value="${esc(email)}" autocomplete="username" class="oculto" readonly>
+      <label class="campo"><span>Código</span><input name="codigo" autocomplete="one-time-code" placeholder="ABCD-2345" maxlength="20" required></label>
+      <label class="campo"><span>Contraseña nueva (mínimo 8 caracteres)</span>
+        <input type="password" name="nueva" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      ${errorForm}
+      <button type="submit" class="btn primario ancho">Cambiar contraseña</button>
+      <p class="suave centrado"><button type="button" class="enlace" id="otro-codigo">Pedir otro código</button></p>
+    </form>`);
 
 Vistas.registro = (carreras) => {
   const conPlan = carreras.filter((c) => c.plan_cargado);
@@ -279,7 +308,8 @@ const AYUDA = [
   ["¿Qué quiere decir \"Horario estimado\"?", `La UNGS publica la oferta de un semestre por vez. Para los que siguen usamos esos mismos horarios como referencia,
     y pueden cambiar.`],
   ["¿Por qué hay materias sin ubicar?", `Porque ninguna comisión entra en tus turnos y días. Probá sumar un turno, un día o los sábados.`],
-  ["Me olvidé la contraseña", `Todavía no se puede recuperar por email. Si tenés la sesión abierta podés cambiarla en <a href="#/cuenta">Mi cuenta</a>, con la contraseña actual.`],
+  ["Me olvidé la contraseña", `Al ingresar, tocá "Olvidé mi contraseña": te mandamos por email un código para elegir otra. Vence a los 15 minutos.
+    Si la sabés y la querés cambiar, está en <a href="#/cuenta">Mi cuenta</a>.`],
 ];
 Vistas.ayuda = () => `<div class="columna">
   <div class="cabecera"><div><h1>Ayuda</h1><p class="suave">Las dudas más comunes para armar tu cursada.</p></div></div>
