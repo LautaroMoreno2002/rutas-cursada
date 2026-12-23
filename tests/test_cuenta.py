@@ -70,7 +70,7 @@ def test_sin_sesion_no_se_accede(cliente, cuenta, metodo, ruta):
     for token in (None, "x", f"{uid}.", f"{uid}.inventado", "../../etc.x"):
         h = {"Authorization": f"Bearer {token}"} if token else {}
         assert cliente.request(metodo, ruta, headers=h).status_code == 401
-    assert cliente.get("/usuarios").status_code == 404                     # ya no se listan los usuarios
+    assert cliente.get("/usuarios").status_code == 401                     # solo quien administra (test_administrar.py)
 
 
 def test_sesion_vencida(cliente, cuenta):

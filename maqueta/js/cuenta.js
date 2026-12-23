@@ -196,6 +196,19 @@ Vistas.restablecer = (email, porEmail) => pantallaAcceso(`
       <p class="suave centrado"><button type="button" class="enlace" id="otro-codigo">Pedir otro código</button></p>
     </form>`);
 
+/** Ingresó con la contraseña temporal que le dio quien administra: antes de seguir, elige la suya. */
+Vistas.claveNueva = (u) => pantallaAcceso(`
+    <form class="tarjeta pad" id="form-clave-nueva">
+      <h2>Elegí tu contraseña</h2>
+      <p class="suave parrafo">Hola, ${esc(u.nombre)}. La que usaste es temporal: elegí una que solo sepas vos.</p>
+      <input type="email" value="${esc(u.email)}" autocomplete="username" class="oculto" readonly>
+      <label class="campo"><span>Contraseña nueva (mínimo 8 caracteres)</span>
+        <input type="password" name="nueva" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      ${errorForm}
+      <button type="submit" class="btn primario ancho">Guardar y continuar</button>
+      <p class="suave centrado"><button type="button" class="enlace" id="salir-clave">Cerrar sesión</button></p>
+    </form>`);
+
 Vistas.registro = (carreras) => {
   const conPlan = carreras.filter((c) => c.plan_cargado);
   return `
@@ -325,7 +338,7 @@ const SECCIONES_CONFIG = [["materias", "Materias cursadas"], ["carreras", "Mis c
 
 Vistas.configuracion = (seccion, cuerpo) => `
   <div class="cabecera"><div><h1>Configuración</h1></div></div>
-  <div class="pestanas">${[...SECCIONES_CONFIG, ...(Estado.usuario.admin ? [["periodos", "Períodos"]] : [])].map(([k, t]) =>
+  <div class="pestanas">${[...SECCIONES_CONFIG, ...(Estado.usuario.admin ? [["periodos", "Períodos"], ["usuarios", "Usuarios"]] : [])].map(([k, t]) =>
     `<a href="#/configuracion/${k}" ${k === seccion ? 'aria-current="page"' : ""}>${t}</a>`).join("")}</div>
   ${cuerpo}`;
 
@@ -394,6 +407,56 @@ Vistas.configPeriodos = (periodos, imp) => `
         imp.fin ? `, ${new Date(imp.fin).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hourCycle: "h23" })}` : ""}.</b> ${esc(imp.mensaje)}</span></div>`}</div>
   </form></div>`;
 
+const fechaCorta = (iso) => (iso ? new Date(iso).toLocaleDateString("es-AR") : "—");
+const estadoCuenta = (u) => [u.admin && ["ungs", "Administra"], u.desactivado && ["error", "Desactivada"], u.clave_temporal && ["alerta", "Contraseña temporal"]]
+  .filter(Boolean).map(([k, t]) => `<span class="chip ${k}">${t}</span>`).join(" ");
+
+/** `carreras`: { id: nombre } */
+Vistas.filasUsuarios = (usuarios, carreras) => usuarios.map((u) => {
+  const suyas = u.carreras.map((c) => carreras[c] || c).join(", ");
+  return `<tr data-nombre="${esc(`${u.nombre} ${u.email} ${suyas}`)}">
+    <td><b>${esc(u.nombre)}</b> ${estadoCuenta(u)}<br><small class="tenue">${esc(u.email)}</small></td>
+    <td data-t="Carreras">${esc(suyas)}</td>
+    <td data-t="Creada">${fechaCorta(u.creado_en)}</td>
+    <td data-t="Último ingreso">${fechaCorta(u.ultimo_ingreso)}</td>
+    <td data-t="Materias">${u.materias}</td><td data-t="Rutas">${u.rutas}</td>
+    <td>${u.admin ? `<a class="btn chico" href="#/cuenta">Mi cuenta</a>`
+      : `<button type="button" class="btn chico" data-usuario="${esc(u.id)}" aria-label="Administrar la cuenta de ${esc(u.nombre)}">Administrar</button>`}</td></tr>`;
+}).join("");
+Vistas.resumenUsuarios = (usuarios) => {
+  const no = usuarios.filter((u) => u.desactivado).length;
+  return `<b class="num">${usuarios.length}</b> ${usuarios.length === 1 ? "cuenta" : "cuentas"}${no ? ` · ${no} ${no === 1 ? "desactivada" : "desactivadas"}` : ""}`;
+};
+Vistas.configUsuarios = (usuarios, carreras) => `
+  <div class="filtros"><label class="campo"><span>Buscar</span><input type="search" id="filtro-usuarios" placeholder="Nombre, email o carrera…"></label></div>
+  <p class="contador" id="resumen-usuarios">${Vistas.resumenUsuarios(usuarios)}</p>
+  <div class="tabla-env"><table class="tabla apilable tabla-usuarios"><thead><tr><th>Usuario</th><th>Carreras</th><th>Creada</th><th>Último ingreso</th>
+    <th>Materias</th><th>Rutas</th><th></th></tr></thead>
+    <tbody id="tabla-usuarios">${Vistas.filasUsuarios(usuarios, carreras)}</tbody></table></div>
+  <dialog class="tarjeta" id="dlg"></dialog>`;
+
+Vistas.administrarUsuario = (u) => `<form>
+  <h2>Administrar cuenta</h2>
+  <label class="campo"><span>Nombre y apellido</span><input name="nombre" value="${esc(u.nombre)}" autocomplete="off" maxlength="120" required></label>
+  <label class="campo"><span>Email</span><input type="email" name="email" value="${esc(u.email)}" autocomplete="off" maxlength="254" required></label>
+  ${errorForm}
+  <div class="botones"><button type="submit" class="btn primario">Guardar</button><button type="button" class="btn" data-cancelar>Cerrar</button></div>
+  <ul class="lista-carreras acciones-cuenta">
+    <li><span><b>Contraseña</b><br><small class="tenue">Le das una temporal y, al ingresar, elige otra</small></span>
+      <button type="button" class="btn chico" data-accion="blanquear">Blanquear</button></li>
+    <li><span><b>${u.desactivado ? "Cuenta desactivada" : "Cuenta activa"}</b><br><small class="tenue">${u.desactivado ? "No puede ingresar. Conserva sus datos" : "Desactivada no puede ingresar, pero conserva sus datos"}</small></span>
+      <button type="button" class="btn chico" data-accion="activar">${u.desactivado ? "Activar" : "Desactivar"}</button></li>
+    <li><span><b>Borrar</b><br><small class="tenue">Con sus materias, notas y rutas. No se puede deshacer</small></span>
+      <button type="button" class="btn chico" data-accion="borrar">Borrar cuenta</button></li>
+  </ul></form>`;
+
+Vistas.claveTemporal = (u, clave) => `<form>
+  <h2>Contraseña temporal</h2>
+  <p class="parrafo">Pasásela a <b>${esc(u.nombre)}</b> (${esc(u.email)}). Cuando ingrese, va a tener que elegir otra.</p>
+  <label class="campo"><span>Se muestra esta única vez</span><input name="clave" class="clave-temporal" value="${esc(clave)}" autocomplete="off" readonly></label>
+  ${errorForm}<div class="botones"><button type="button" class="btn primario" id="copiar-clave">Copiar</button>
+    <button type="submit" class="btn">Listo</button></div></form>`;
+
 /* ============================================================ ayuda */
 const AYUDA = [
   ["¿Qué materias marco como cursadas?", `Las que regularizaste (4 o más, aunque te falte el final) y las aprobadas. Con la correlativa
@@ -423,6 +486,7 @@ const AYUDA = [
     empieces a calcular desde un año anterior. En los otros semestres son una referencia y pueden cambiar.`],
   ["¿Por qué hay materias sin ubicar?", `Porque ninguna comisión entra en tus turnos y días. Probá sumar un turno, un día o los sábados.`],
   ["Me olvidé la contraseña", `Al ingresar, tocá "Olvidé mi contraseña": te mandamos por email un código para elegir otra. Vence a los 15 minutos.
+    ¿No te llega? Quien administra la web te puede dar una contraseña temporal.
     Si la sabés y la querés cambiar, está en <a href="#/cuenta">Mi cuenta</a>.`],
 ];
 Vistas.ayuda = () => `<div class="columna">

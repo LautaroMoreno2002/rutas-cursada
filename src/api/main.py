@@ -26,7 +26,7 @@ from api import config, correo, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
 from api.planificador import Fija, Preferencias, avance, planificar, seguir
-from api.usuarios import (Clave, MateriaUsuario, ResenaNueva, RutaCambios, RutaNueva, UsuarioCambios,
+from api.usuarios import (CambiosDeAdmin, Clave, MateriaUsuario, ResenaNueva, RutaCambios, RutaNueva, UsuarioCambios,
                           UsuarioNuevo)
 from db import db
 
@@ -50,6 +50,7 @@ app = FastAPI(
         {"name": "Carreras", "description": "Plan de estudios, correlativas, itinerarios y ámbitos"},
         {"name": "Oferta", "description": "Comisiones, días y horarios del período"},
         {"name": "Cuenta", "description": "Registro, ingreso y datos del estudiante (requieren el token de la sesión)"},
+        {"name": "Usuarios", "description": "Administrar las cuentas (solo quien administra)"},
         {"name": "Reseñas", "description": "Opiniones de aulas y comisiones"},
         {"name": "Planificación", "description": "Caminos por semestre y exportación a Excel"},
         {"name": "Mis rutas", "description": "Rutas guardadas o armadas a mano. Una por carrera es la elegida"},
@@ -274,10 +275,10 @@ def listar_periodos():
 
 def requiere_admin(x_admin_token: str | None = Header(None, description="ADMIN_TOKEN del .env, para usar la API sin una cuenta"),
                    credencial=Depends(sesion.bearer)):
-    """Protege lo que cambia los datos de todos: el período vigente y el scraping. Pasa la cuenta que administra
+    """Protege lo que afecta a todos: el período vigente, el scraping y las cuentas. Pasa la cuenta que administra
     (ver usuarios.py) o quien tenga ADMIN_TOKEN."""
     if x_admin_token is None:
-        if not sesion.usuario_actual(credencial)["admin"]:
+        if not sesion.usuario_actual(sesion.usuario_de_sesion(credencial))["admin"]:
             raise HTTPException(403, "Solo lo puede hacer quien administra la web")
         return
     esperado = config.admin_token()
@@ -353,6 +354,8 @@ def ingresar(i: Ingreso):
     sesion.anotar_intento(email, bien)
     if not bien:
         raise HTTPException(401, "El email o la contraseña no son correctos")
+    if u["desactivado"]:
+        raise HTTPException(403, "Tu cuenta está desactivada. Consultá con quien administra la web")
     return _con_token(u)
 
 
@@ -362,7 +365,7 @@ class PedidoCodigo(BaseModel):
 
 def _mandar_codigo(email: str) -> None:
     u = usuarios.por_email(email)
-    codigo = sesion.nuevo_codigo(u["id"]) if u else None
+    codigo = sesion.nuevo_codigo(u["id"]) if u and not u["desactivado"] else None
     if codigo:
         correo.enviar(u["email"], "Código para cambiar tu contraseña", (
             # sin el nombre: es texto libre, y alguien podría usarlo para mandar mensajes a cualquiera desde acá
@@ -391,16 +394,16 @@ def restablecer_clave(c: ClaveNueva):
     email = c.email.strip()
     sesion.frenar(email)
     u = usuarios.por_email(email)
-    bien = bool(u) and sesion.codigo_valido(u, c.codigo)
+    bien = bool(u) and not u["desactivado"] and sesion.codigo_valido(u, c.codigo)
     sesion.anotar_intento(email, bien)
     if not bien:
         raise HTTPException(422, "El código no es correcto o ya venció. Podés pedir otro")
     return _con_token(_cambiar_clave(u, c.nueva))
 
 
-def _cambiar_clave(u: dict, nueva: str) -> dict:
+def _cambiar_clave(u: dict, nueva: str, temporal: bool | None = None) -> dict:
     cifrada = sesion.cifrar(nueva)
-    return usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={}, recuperar=None))
+    return usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, clave_temporal=temporal, sesiones={}, recuperar=None))
 
 
 @app.post("/auth/salir", tags=["Cuenta"], status_code=204, summary="Cerrar la sesión", dependencies=[Depends(sesion.cerrar)])
@@ -413,7 +416,7 @@ def _modificar(u: dict, cambio) -> dict:
 
 
 @app.get("/yo", tags=["Cuenta"], summary="Mis datos, materias y preferencias")
-def ver_cuenta(u: dict = Depends(sesion.usuario_actual)):
+def ver_cuenta(u: dict = Depends(sesion.usuario_de_sesion)):
     return usuarios.publico(u)
 
 
@@ -438,14 +441,16 @@ def borrar_cuenta(u: dict = Depends(sesion.usuario_actual)):
 
 
 class CambioClave(BaseModel):
-    actual: str = Field(max_length=128)
+    actual: str = Field("", max_length=128, description="No hace falta si ingresó con una contraseña temporal")
     nueva: Clave
 
 
 @app.put("/yo/clave", tags=["Cuenta"], summary="Cambiar la contraseña (cierra las otras sesiones)")
-def cambiar_clave(c: CambioClave, u: dict = Depends(sesion.usuario_actual)):
-    if not sesion.coincide(c.actual, u["clave"]):
+def cambiar_clave(c: CambioClave, u: dict = Depends(sesion.usuario_de_sesion)):
+    if not u["clave_temporal"] and not sesion.coincide(c.actual, u["clave"]):
         raise HTTPException(422, "La contraseña actual no es correcta")
+    if sesion.coincide(c.nueva, u["clave"]):
+        raise HTTPException(422, "Elegí una contraseña distinta de la actual")
     return _con_token(_cambiar_clave(u, c.nueva))
 
 
@@ -552,6 +557,57 @@ def avance_cuenta(u: dict = Depends(sesion.usuario_actual)):
     hechas = usuarios.cursadas(u)
     return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas), **usuarios.notas(u, c.materias)}
             for c in (datos.carreras().get(cid) for cid in u["carreras"]) if c]
+
+
+# ------------------------------------------------------------------ #
+# Usuarios: solo quien administra
+# ------------------------------------------------------------------ #
+def _otra_cuenta(usuario_id: str) -> dict:
+    """La suya no se toca desde acá: si la desactivara o la borrara, no quedaría nadie que administre."""
+    u = usuarios.obtener(usuario_id)
+    if not u:
+        raise HTTPException(404, "Esa cuenta no existe")
+    if u["admin"]:
+        raise HTTPException(409, "Es la cuenta que administra: se cambia desde Mi cuenta")
+    return u
+
+
+@app.get("/usuarios", tags=["Usuarios"], dependencies=[Depends(requiere_admin)], summary="Todas las cuentas, sin contraseñas ni notas")
+def listar_usuarios():
+    return usuarios.listar()
+
+
+@app.patch("/usuarios/{usuario_id}", tags=["Usuarios"], dependencies=[Depends(requiere_admin)],
+           summary="Activar, desactivar o corregir el nombre o el email de una cuenta")
+def cambiar_usuario(usuario_id: str, cambios: CambiosDeAdmin):
+    u, valores = _otra_cuenta(usuario_id), cambios.model_dump(exclude_none=True)
+    if "email" in valores:
+        valores.update(email=valores["email"].lower(), recuperar=None)      # el código fue a la casilla anterior
+    if "desactivado" in valores:
+        valores["desactivado"] = valores["desactivado"] or None
+        if valores["desactivado"]:
+            valores.update(sesiones={}, recuperar=None)
+    try:
+        usuarios.modificar(u["id"], lambda x: x.update(valores))
+    except usuarios.EmailRepetido:
+        raise HTTPException(409, "Ya hay una cuenta con ese email")
+    return usuarios.listar(u["id"])[0]
+
+
+@app.post("/usuarios/{usuario_id}/blanquear", tags=["Usuarios"], dependencies=[Depends(requiere_admin)],
+          summary="Reemplazar su contraseña por una temporal, que se muestra esta única vez (cierra sus sesiones)")
+def blanquear_clave(usuario_id: str):
+    u, clave_ = _otra_cuenta(usuario_id), sesion.clave_al_azar()
+    _cambiar_clave(u, clave_, temporal=True)
+    sesion.anotar_intento(u["email"], bien=True)        # si la había frenado por equivocarse, puede entrar ya
+    return {"clave": clave_}
+
+
+@app.delete("/usuarios/{usuario_id}", tags=["Usuarios"], dependencies=[Depends(requiere_admin)], status_code=204,
+            summary="Borrar una cuenta con todos sus datos")
+def borrar_usuario(usuario_id: str):
+    usuarios.borrar(_otra_cuenta(usuario_id)["id"])
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ------------------------------------------------------------------ #

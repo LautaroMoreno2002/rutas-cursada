@@ -188,6 +188,9 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 | GET/PUT/DELETE | `/yo/rutas/{id}/{ruta}` 🔒 | Una ruta: ver / cambiar / borrar. Con `"guardar": false` muestra cómo quedaría. `elegida` sirve como `{ruta}` |
 | PUT | `/yo/rutas/{id}/{ruta}/elegir` 🔒 | Que sea la ruta elegida |
 | GET | `/yo/rutas/{id}/{ruta}/excel` 🔒 | Una ruta en `.xlsx` |
+| GET | `/usuarios` | Todas las cuentas, sin contraseñas ni notas 🔑 |
+| PATCH/DELETE | `/usuarios/{id}` | Corregir `nombre` o `email`, activar o desactivar (`desactivado`) / borrar la cuenta 🔑 |
+| POST | `/usuarios/{id}/blanquear` | Reemplazar su contraseña por una temporal, que se devuelve esa única vez 🔑 |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`) 🔑 |
 | POST | `/scraping/periodo` | Guarda la oferta de un período: `extractor-periodo.py` + `leer-periodo.py` (`url_pdf`, `anio`, `semestre` y `forzar` opcionales) 🔑 |
 | GET | `/scraping/estado` | En curso / ok / error. Para quien administra, también la salida de los scripts |
@@ -195,7 +198,7 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
 sal propia; del token solo se guarda el hash. Después de 10 contraseñas equivocadas, esa cuenta espera 15 minutos.
 
-🔑 = solo quien administra: con su sesión o con el header `X-Admin-Token` (ver "Scraping desde la API").
+🔑 = solo quien administra: con su sesión o con el header `X-Admin-Token` (ver "Administrar").
 
 El código para recuperar la contraseña llega por email, vence a los 15 minutos y se pueden pedir 5 por día. Para activarlo,
 `python src/api/correo.py` (ver "Emails" en [`DESPLIEGUE.md`](DESPLIEGUE.md)). Sin eso, el código aparece en la terminal de la API.
@@ -265,17 +268,28 @@ El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque p
 la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro
 de 1, 2… semestres), más una hoja *Resumen*.
 
-### Scraping desde la API
+### Administrar
 
-Importar horarios y elegir el período vigente cambia los datos de todos: lo hace una sola cuenta, desde **Configuración >
-Períodos**. Se indica cuál es con este comando, después de registrarla en la web:
+Lo hace una sola cuenta. Se indica cuál es con este comando, después de registrarla en la web:
 
 ```bash
 python src/api/usuarios.py admin tu@email.com
 ```
 
+En **Configuración** le aparecen dos pestañas más:
+
+- **Períodos**: importar horarios y elegir el vigente.
+- **Usuarios**: ver las cuentas, corregir el nombre o el email, blanquear la contraseña, desactivar, activar y borrar.
+  - Con la contraseña temporal solo se puede elegir otra. Hasta entonces, el resto de la API responde 403.
+  - Una cuenta desactivada no puede ingresar ni recuperar la contraseña, y conserva sus datos.
+  - La cuenta que administra no se cambia desde ahí, para no quedarse sin nadie que administre.
+
 También se puede sin una cuenta, con `ADMIN_TOKEN` en el `.env` y el header `X-Admin-Token`; si no está definido, ese camino
-queda cerrado. Para leer el PDF hace falta `requirements-dev.txt`.
+queda cerrado.
+
+### Scraping desde la API
+
+Para leer el PDF hace falta `requirements-dev.txt`.
 
 ```bash
 # generar un token:  python -c "import secrets; print(secrets.token_urlsafe(32))"

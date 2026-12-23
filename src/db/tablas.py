@@ -136,7 +136,10 @@ usuario = Table(
     Column("anios_regularidad", Integer),
     Column("carreras", JSON, nullable=False),           # ids, en el orden en que las eligió
     Column("preferencias", JSON, nullable=False),
-    Column("admin", Boolean),                           # administra los períodos (ver usuarios.py)
+    Column("admin", Boolean),                           # administra la web (ver usuarios.py)
+    Column("desactivado", Boolean),                     # no puede ingresar
+    Column("clave_temporal", Boolean),                  # se la dio quien administra: al ingresar tiene que elegir otra
+    Column("ultimo_ingreso", String(40)),
     Column("recuperar", JSON),                          # código cifrado para cambiar la contraseña
     Column("creado_en", String(40)),
     Column("actualizado_en", String(40)),

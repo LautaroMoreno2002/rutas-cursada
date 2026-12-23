@@ -217,6 +217,12 @@ input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
 .tabla-notas td { vertical-align: middle; }
 .tabla-notas input { max-width: 110px; }
 .tabla-notas select { min-width: 130px; }
+.tabla-usuarios td { vertical-align: middle; }
+.tabla-usuarios td:first-child, .clave-temporal { overflow-wrap: anywhere; }
+.lista-carreras.acciones-cuenta { margin: 20px 0 -10px; border-top: 1px solid var(--linea); }
+.acciones-cuenta li:last-child { border-bottom: 0; }
+.acciones-cuenta .btn { flex: none; }
+.clave-temporal { font-family: ui-monospace, Consolas, monospace; font-size: 18px; text-align: center; }
 .tabla-env { overflow: auto; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--tarjeta); }
 
 .barra-avance { height: 10px; border-radius: 99px; background: var(--bloqueada-bg); overflow: hidden; }
@@ -400,7 +406,7 @@ dialog h2 { margin-bottom: 16px; }
 .acceso-texto { padding: 44px 40px; color: #fff; background: linear-gradient(150deg, var(--primario), var(--primario-osc)); display: flex; flex-direction: column; justify-content: center; }
 .acceso-texto img { width: min(260px, 100%); margin-bottom: 40px; }
 .acceso h1 { font-size: 34px; }
-.acceso .lead { font-size: 17px; color: #dcecf2; margin-top: 12px; }
+.acceso .lead { font-size: 17px; color: #eaf4f8; margin-top: 12px; }
 .acceso .tarjeta { border: 0; border-radius: 0; box-shadow: none; padding: 44px 36px; }
 .dos-columnas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
 .dos-columnas .entera { grid-column: 1 / -1; }

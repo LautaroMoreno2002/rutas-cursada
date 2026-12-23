@@ -3,8 +3,8 @@
 El resto de la API trabaja con un dict por usuario. Acá se arma a partir de las tablas y, después de
 un cambio, se guarda solo lo que cambió (ver `modificar`).
 
-Una sola cuenta administra los períodos (importar horarios y elegir el vigente). Se indica desde la raíz del repo, con la
-cuenta ya creada en la web:
+Una sola cuenta administra la web (los usuarios, importar horarios y elegir el período vigente). Se indica desde la raíz del
+repo, con la cuenta ya creada en la web:
 
     python src/api/usuarios.py admin yo@mail.com
 """
@@ -59,6 +59,13 @@ class UsuarioCambios(BaseModel):
     email: EmailStr | None = None
     carreras: Carreras | None = None
     anios_regularidad: int | None = Field(None, ge=0, le=10, description="Cuántos años dura una regularizada. 0 = sin aviso")
+
+
+class CambiosDeAdmin(BaseModel):
+    """Lo que quien administra puede cambiar de otra cuenta."""
+    nombre: Nombre | None = None
+    email: EmailStr | None = None
+    desactivado: bool | None = Field(None, description="true: se cierran sus sesiones y no puede ingresar. No se borra nada")
 
 
 class MateriaUsuario(BaseModel):
@@ -175,6 +182,20 @@ def cantidad() -> int:
         return con.execute(select(func.count()).select_from(t.usuario)).scalar()
 
 
+def listar(uid: str | None = None) -> list[dict]:
+    """Para quien administra. Sin sus notas, y sin nada que sirva para entrar en su lugar."""
+    def cuantas(tabla):
+        return select(func.count()).where(tabla.c.usuario_id == t.usuario.c.id).scalar_subquery()
+
+    columnas = (t.usuario.c[k] for k in ("id", "nombre", "email", "carreras", "admin", "desactivado", "clave_temporal",
+                                         "creado_en", "ultimo_ingreso"))
+    consulta = select(*columnas, cuantas(t.usuario_materia).label("materias"), cuantas(t.ruta).label("rutas"))
+    if uid:
+        consulta = consulta.where(t.usuario.c.id == uid)
+    with db.leer() as con:
+        return [dict(f) for f in con.execute(consulta.order_by(func.lower(t.usuario.c.nombre), t.usuario.c.email)).mappings()]
+
+
 def por_email(email: str) -> dict | None:
     with db.leer() as con:
         uid = con.execute(select(t.usuario.c.id).where(t.usuario.c.email == email.lower())).scalar()
@@ -235,7 +256,7 @@ def poner_admin(email: str) -> bool:
         uid = con.execute(select(t.usuario.c.id).where(t.usuario.c.email == email.strip().lower())).scalar()
         if uid:
             con.execute(update(t.usuario).where(t.usuario.c.admin.is_not(None)).values(admin=None))
-            con.execute(update(t.usuario).where(t.usuario.c.id == uid).values(admin=True))
+            con.execute(update(t.usuario).where(t.usuario.c.id == uid).values(admin=True, desactivado=None))
     return bool(uid)
 
 
@@ -351,4 +372,4 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     if not poner_admin(sys.argv[2]):
         sys.exit(f"No hay una cuenta con el email {sys.argv[2]}: primero registrala en la web")
-    print(f"Listo: ahora solo {sys.argv[2]} administra los períodos. En la web: Configuración > Períodos")
+    print(f"Listo: ahora solo {sys.argv[2]} administra la web. Está en Configuración: Períodos y Usuarios")

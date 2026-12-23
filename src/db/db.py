@@ -80,9 +80,8 @@ def conectar(url) -> Engine:
     for quedan in range(9, -1, -1):
         try:
             migrar.actualizar(motor)
-            metadata.create_all(motor)
             break
-        except (DatabaseError, NoSuchTableError):      # otro proceso las está creando a la vez: enseguida van a estar
+        except (DatabaseError, NoSuchTableError):      # otro proceso las está cambiando a la vez: enseguida van a estar
             if not quedan:
                 raise
             time.sleep(0.3)
