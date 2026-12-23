@@ -186,6 +186,8 @@ fieldset.campo { border: 0; padding: 0; margin-inline: 0; min-width: 0; }
 input:not([type=checkbox], [type=radio], [type=range], [type=file]), select {
   border: 1px solid var(--linea); border-radius: 9px; padding: 9px 11px; background: var(--tarjeta); width: 100%; min-width: 0;
 }
+.dos-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dos-campos > * { min-width: 0; }
 .segmentado { display: flex; flex-wrap: wrap; gap: 6px; }
 .segmentado label {
   border: 1px solid var(--linea); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: 14px;

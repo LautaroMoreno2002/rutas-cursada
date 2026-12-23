@@ -353,7 +353,7 @@ Vistas.camino = (res, idx) => {
     ${p.semestres.map((s, i) => vistaSemestre(s, i)).join("")}`;
 };
 
-Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => `
+Vistas.planificar = (carreras, id, cursadas, preferencias, periodo) => `
   <div class="cabecera"><div><h1>Planificar cursada</h1>
     <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.
       ¿Preferís armarla a mano? <a href="#/rutas/${esc(id)}">Creá tu propia ruta</a>.</p></div></div>
@@ -362,9 +362,7 @@ Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => 
       <h3>Tus preferencias</h3>
       ${selectorCarrera(carreras, id)}
       <p class="tenue" style="margin:-6px 0 14px">${cursadas} ${cursadas === 1 ? "materia cursada" : "materias cursadas"} · <a href="#/configuracion/materias/${esc(id)}">editar</a></p>
-      <fieldset class="campo"><legend>Empiezo en</legend>
-        <div class="segmentado">${inicios.map((x, i) =>
-        `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
+      ${camposInicio(periodo)}
       <div id="campos-plan">${camposPreferencias(preferencias, periodo)}</div>
       <button type="submit" class="btn primario ancho" id="btn-planificar">Armar caminos</button>
       <p class="tenue centrado">Lo que cambies acá vale para esta vez, salvo que lo guardes.</p>
@@ -429,14 +427,13 @@ const botonesDialogo = (texto) => `<p class="error-form" role="alert"></p>
     <div class="botones">${texto ? `<button type="submit" class="btn primario">${texto}</button>` : ""}
       <button type="button" class="btn" data-cancelar>${texto ? "Cancelar" : "Cerrar"}</button></div></form>`;
 
-/** `inicios`: para una ruta nueva, los semestres en que puede empezar. Sin eso, solo cambia el nombre. */
-Vistas.nombreRuta = (nombre, inicios) => `
-  <form><h2>${inicios ? "Armar una ruta propia" : "Cambiar nombre"}</h2>
+/** `periodo`: para una ruta nueva, desde cuándo puede empezar. Sin eso, solo cambia el nombre. */
+Vistas.nombreRuta = (nombre, periodo) => `
+  <form><h2>${periodo ? "Armar una ruta propia" : "Cambiar nombre"}</h2>
     <label class="campo"><span>Nombre</span><input name="nombre" maxlength="60" required value="${esc(nombre)}"></label>
-    ${inicios ? `<fieldset class="campo"><legend>Empiezo en</legend><div class="segmentado">${inicios.map((x, i) =>
-      `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
+    ${periodo ? `${camposInicio(periodo)}
     <p class="tenue parrafo">Arranca vacía. Después agregás las materias semestre por semestre.</p>` : ""}
-    ${botonesDialogo(inicios ? "Crear ruta" : "Guardar")}`;
+    ${botonesDialogo(periodo ? "Crear ruta" : "Guardar")}`;
 
 /** Materias que se pueden cursar en ese semestre. `donde`: id → semestre en el que ya está. */
 Vistas.agregarMaterias = (s, donde) => {

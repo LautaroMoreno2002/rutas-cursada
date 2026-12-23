@@ -269,10 +269,10 @@ const rutas = {
     id = await carreraConPlan(id);
     const [carreras, det, periodo] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual()]);
     const cursadas = [...cursadasDe(det)];
-    const inicios = [periodo, semestreSiguiente(periodo)];
-    return { html: Vistas.planificar(carreras, id, inicios, cursadas.length, Estado.usuario.preferencias, periodo), seccion: "planificar", montar() {
+    return { html: Vistas.planificar(carreras, id, cursadas.length, Estado.usuario.preferencias, periodo), seccion: "planificar", montar() {
       const form = $("#form-plan"), resultado = $("#resultado"), boton = $("#btn-planificar");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/planificar/${e.target.value}`));
+      montarInicio(form, periodo);
       montarPreferencias(form);
       $("#btn-guardar-preferencias").addEventListener("click", conBoton(async () => {
         Estado.usuario = await Datos.guardarPreferencias(leerPreferencias(form));
@@ -312,8 +312,7 @@ const rutas = {
         e?.preventDefault();
         let pedido;
         try {
-          const inicio = inicios[+form.inicio.value];
-          pedido = { aprobadas: cursadas, preferencias: { ...leerPreferencias(form), inicio_anio: inicio.anio, inicio_semestre: inicio.semestre } };
+          pedido = { aprobadas: cursadas, preferencias: { ...leerPreferencias(form), ...leerInicio(form) } };
         } catch (err) { return toast(err.message); }
         boton.disabled = true;
         resultado.innerHTML = `<div class="tarjeta">${cargando("Armando caminos…")}</div>`;
@@ -334,18 +333,16 @@ const rutas = {
     id = await carreraConPlan(id);
     const [carreras, det, periodo] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual()]);
     const elegirCarrera = (e) => (location.hash = `#/rutas/${e.target.value}`);
-    const inicios = [periodo, semestreSiguiente(periodo)];
     /** Va a otra ruta (o a la elegida) con los datos del usuario al día. */
     const abrir = async (ruta = "") => {
       Estado.usuario = await Datos.yo();
       const hash = `#/rutas/${id}/${ruta}`;
       if (location.hash === hash) navegar(); else location.hash = hash;
     };
-    const nueva = () => abrirDialogo(Vistas.nombreRuta("Mi ruta", inicios), async (f) => {
-      const inicio = inicios[+f.inicio.value];
-      const preferencias = { ...Estado.usuario.preferencias, inicio_anio: inicio.anio, inicio_semestre: inicio.semestre };
+    const nueva = () => montarInicio(abrirDialogo(Vistas.nombreRuta("Mi ruta", periodo), async (f) => {
+      const preferencias = { ...Estado.usuario.preferencias, ...leerInicio(f) };
       await abrir((await Datos.crearRuta(id, { nombre: f.nombre.value, preferencias, elegir: false })).id);
-    });
+    }), periodo);
     if (!Estado.usuario.rutas[id]) return { html: Vistas.sinRutas(carreras, id), seccion: "rutas", montar() {
       $("#sel-carrera").addEventListener("change", elegirCarrera);
       $("#btn-nueva").addEventListener("click", nueva);
