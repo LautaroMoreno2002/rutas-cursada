@@ -56,6 +56,7 @@ Sin sesión solo se ven el ingreso, el registro y la recuperación de la contras
 
 | Archivo | Qué tiene |
 |---|---|
+| `js/tema.js` | Tema claro u oscuro: sigue al sistema hasta que se elige uno |
 | `js/datos.js` | Llamadas a la API y token de la sesión |
 | `js/vistas.js` | HTML de carreras, avance, planificar, oferta y aulas |
 | `js/cuenta.js` | HTML de ingreso, registro, cuenta, configuración y ayuda |

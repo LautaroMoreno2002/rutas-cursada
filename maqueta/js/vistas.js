@@ -3,7 +3,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-const COLORES = ["#e0533d", "#3b7dd8", "#e8930c", "#1f9d55", "#0e9aa7", "#8b5cf6", "#c2410c", "#be185d", "#4d7c0f", "#6366f1"];
+const COLORES = ["#cc3d27", "#2f6fca", "#a86200", "#187c46", "#0a7681", "#7a4bdc", "#b03a0a", "#be185d", "#4a770e", "#5255dc"];
 const DIAS_CORTOS = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá"];
 const ESTRATEGIA = { camino_critico: "Camino crítico", itinerario: "Itinerario oficial", liviana: "Carga liviana" };
 const FUENTE = {
