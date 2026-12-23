@@ -161,8 +161,9 @@ Vistas.restablecer = (email, porEmail) => pantallaAcceso(`
     <form class="tarjeta pad" id="form-restablecer">
       <h2>Elegí tu contraseña nueva</h2>
       <p class="suave parrafo">${porEmail
-        ? `Si <b>${esc(email)}</b> tiene una cuenta, le llega un código en unos minutos. Revisá también el correo no deseado.`
-        : "Esta API no tiene un email configurado: si la cuenta existe, el código aparece en la terminal donde la levantaste."}</p>
+        ? `Si <b>${esc(email)}</b> tiene una cuenta, le llega un código que sirve por 15 minutos.
+          ¿No aparece? Revisá el correo no deseado o, después de un minuto, pedí otro (hasta 5 por día).`
+        : "Falta configurar el envío de emails: si la cuenta existe, el código aparece en la terminal donde se levantó la API."}</p>
       <input type="email" value="${esc(email)}" autocomplete="username" class="oculto" readonly>
       <label class="campo"><span>Código</span><input name="codigo" autocomplete="one-time-code" placeholder="ABCD-2345" maxlength="20" required></label>
       <label class="campo"><span>Contraseña nueva (mínimo 8 caracteres)</span>

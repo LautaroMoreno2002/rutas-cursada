@@ -1,4 +1,5 @@
 """Registro, sesión y datos del estudiante."""
+from datetime import datetime, timedelta, timezone
 from itertools import count
 
 import pytest
@@ -150,6 +151,7 @@ def test_recuperar_la_clave(cliente, cuenta, monkeypatch):
     assert existe.status_code == nadie.status_code == 202 and existe.json() == nadie.json()
     cliente.post("/auth/olvide", json={"email": datos["email"]})
     assert [d for d, _ in enviados] == [datos["email"]]                                   # uno por minuto, y a nadie más
+    assert datos["nombre"] not in enviados[0][1]                                          # es texto libre: no viaja
     codigo = next(x.strip() for x in enviados[0][1].splitlines() if x.startswith("    "))
 
     yo = cliente.get("/yo", headers=h).json()
@@ -164,6 +166,22 @@ def test_recuperar_la_clave(cliente, cuenta, monkeypatch):
     otro = sesion.nuevo_codigo(yo["id"])
     usuarios.modificar(yo["id"], lambda u: u["recuperar"].update(vence="2020-01-01T00:00:00+00:00"))
     assert restablecer(otro).status_code == 422                                           # vencido
+
+
+def test_no_mas_de_cinco_codigos_por_dia(cliente, cuenta):
+    from api import sesion, usuarios
+    uid = cliente.get("/yo", headers=cuenta[0]).json()["id"]
+
+    def atrasar(**tiempo):      # como si los pedidos se hubieran hecho antes
+        antes = (datetime.now(timezone.utc) - timedelta(**tiempo)).isoformat()
+        usuarios.modificar(uid, lambda u: u["recuperar"].update(pedidos=[antes] * len(u["recuperar"]["pedidos"])))
+
+    for _ in range(sesion.CODIGOS_POR_DIA):
+        assert sesion.nuevo_codigo(uid) and not sesion.nuevo_codigo(uid)                  # uno por minuto
+        atrasar(minutes=2)
+    assert not sesion.nuevo_codigo(uid)
+    atrasar(hours=25)
+    assert sesion.nuevo_codigo(uid)
 
 
 def test_notas_y_finales(cliente, cuenta):

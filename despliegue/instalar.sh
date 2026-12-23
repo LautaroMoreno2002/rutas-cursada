@@ -96,4 +96,4 @@ else
 fi
 
 paso "Listo: https://$DOMINIO"
-echo "La primera vez el certificado puede tardar un minuto. Para mandar emails, completá SMTP_* en $REPO/.env y corré: sudo systemctl restart $NOMBRE"
+echo "La primera vez el certificado puede tardar un minuto. Para que \"Olvidé mi contraseña\" mande emails: bash despliegue/correo.sh"

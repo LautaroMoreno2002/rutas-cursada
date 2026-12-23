@@ -343,7 +343,8 @@ def _mandar_codigo(email: str) -> None:
     codigo = sesion.nuevo_codigo(u["id"]) if u else None
     if codigo:
         correo.enviar(u["email"], "Código para cambiar tu contraseña", (
-            f"Hola, {u['nombre']}:\n\nTu código para elegir una contraseña nueva en Rutas de Cursada es\n\n"
+            # sin el nombre: es texto libre, y alguien podría usarlo para mandar mensajes a cualquiera desde acá
+            "Hola:\n\nTu código para elegir una contraseña nueva en Rutas de Cursada es\n\n"
             f"    {codigo[:4]}-{codigo[4:]}\n\nVence en {sesion.MINUTOS_CODIGO} minutos. "
             "Si no lo pediste, ignorá este mensaje: tu contraseña no cambió."))
 
