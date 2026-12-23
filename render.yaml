@@ -1,0 +1,16 @@
+# Render: New > Blueprint > elegir este repo. Pide DATABASE_URL (ver DESPLIEGUE.md)
+services:
+  - type: web
+    name: rutas-cursada
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true

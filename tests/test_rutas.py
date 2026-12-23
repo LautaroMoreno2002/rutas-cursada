@@ -149,20 +149,37 @@ def test_lo_que_ya_paso_y_no_se_curso_se_reubica(cliente, h, ruta):
     assert any("ese semestre ya pasó" in a for a in r["avisos"])
 
 
-def test_el_plan_de_la_version_anterior_se_conserva(cliente, h, camino, datos_dir):
-    archivo = datos_dir / "usuarios" / f"{cliente.get('/yo', headers=h).json()['id']}.json"
-    u = json.loads(archivo.read_text(encoding="utf-8"))
-    u["planes"] = {SISTEMAS: {"preferencias": {}, "materias": materias(camino), "guardado_en": "2026-12-23T13:00:00+00:00"}}
-    archivo.write_text(json.dumps(u), encoding="utf-8")
-    yo = cliente.get("/yo", headers=h).json()
-    assert yo["rutas"] == {SISTEMAS: "1"} and "planes" not in yo
-    r = cliente.get(f"{RUTAS}/elegida", headers=h).json()
-    assert r["nombre"] == "Mi plan" and len(r["materias"]) == len(materias(camino))
-    crear(cliente, h, nombre="Otra")
-    assert [x["nombre"] for x in cliente.get(RUTAS, headers=h).json()] == ["Mi plan", "Otra"]
-    for x in cliente.get(RUTAS, headers=h).json():
-        cliente.delete(f"{RUTAS}/{x['id']}", headers=h)
-    assert cliente.get(RUTAS, headers=h).json() == []                         # borrada, no reaparece
+def test_las_cuentas_de_la_version_anterior_se_conservan(cliente, h, camino):
+    """Antes había un archivo JSON por usuario, y al principio un solo plan por carrera."""
+    from api import config, datos, sesion, usuarios
+    from db import db
+    if db.motor().dialect.name != "sqlite":
+        pytest.skip("solo se importan en SQLite")
+    config.USUARIOS_DIR.mkdir(exist_ok=True)
+    comun = {"nombre": "Eva", "clave": sesion.cifrar("clave-de-eva"), "carreras": [SISTEMAS], "preferencias": {},
+             "materias": {"programacion-i": {"estado": "aprobada", "nota": 7.5}}, "sesiones": {}}
+    plan = {"preferencias": {}, "materias": materias(camino), "guardado_en": "2026-12-23T13:00:00+00:00"}
+    for u in ({**comun, "id": "aaaaaaaaaaaa", "email": "eva@example.com", "planes": {SISTEMAS: plan}},
+              {**comun, "id": "bbbbbbbbbbbb", "email": "eva2@example.com",
+               "rutas": {SISTEMAS: {"elegida": "2", "lista": [{"id": "1", "nombre": "A", **plan}, {"id": "2", "nombre": "B", **plan}]}}},
+              {"id": "cccccccccccc", "nombre": "Sin clave", "email": "vieja@example.com"}):
+        (config.USUARIOS_DIR / f"{u['id']}.json").write_text(json.dumps(u), encoding="utf-8")
+    config.RESENAS_JSON.write_text(json.dumps([{"id": "r1", "usuario_id": "aaaaaaaaaaaa", "aula": "1", "puntaje": 5},
+                                               {"id": "r2", "usuario_id": "no-existe", "aula": "1", "puntaje": 4}]), encoding="utf-8")
+    assert usuarios.importar_json() == 2 and usuarios.importar_json() == 0            # una sola vez
+    assert len(cliente.get("/resenas", params={"aula": "1"}).json()) == 2 and datos.leer_dato("json_importado")
+
+    def ver(email):
+        r = cliente.post("/auth/login", json={"email": email, "clave": "clave-de-eva"}).json()
+        eva = {"Authorization": f"Bearer {r['token']}"}
+        return r["usuario"], cliente.get(f"{RUTAS}/elegida", headers=eva).json(), eva
+
+    yo, r, eva = ver("eva@example.com")
+    assert yo["rutas"] == {SISTEMAS: "1"} and "planes" not in yo and yo["materias"]["programacion-i"]["nota"] == 7.5
+    assert r["nombre"] == "Mi plan" and r["materias"]
+    cliente.delete(f"{RUTAS}/1", headers=eva)
+    assert cliente.get(RUTAS, headers=eva).json() == []                       # borrada, no reaparece
+    assert ver("eva2@example.com")[1]["nombre"] == "B"
 
 
 def test_ruta_invalida(cliente, h):

@@ -14,16 +14,30 @@ periodo_con_materias.json (leer-periodo.py), con o sin aulas:
 
 Acá se les asignan ids estables (slugs), se resuelven las correlativas contra
 los nombres del plan, se quitan comisiones repetidas y se parsean días/horarios.
+El resultado se guarda en la base (tablas.py), y de ahí lo lee la API. Los JSON se
+cargan solos cuando aparecen o cambian: ver `preparar`.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import threading
+import time as reloj
+import uuid
+from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, time
+from pathlib import Path
 
-from api import almacen, config
+from sqlalchemy import delete, insert, select
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from api import config
 from api.normalizacion import (NOMBRE_DIA, clave, extraer_correlativas, formato_hora, limpiar_espacios,
                                mejor_coincidencia, parsear_dia, parsear_horario, slugify)
+from db import db, tablas as t
 
 
 # ------------------------------------------------------------------ #
@@ -37,7 +51,6 @@ class Materia:
     carga_semanal: int | None
     carga_total: int | None
     correlativas: list[str] = field(default_factory=list)   # ids
-    correlativas_texto: list[str] | str | None = None         # tal cual el JSON
     requiere_cantidad: int | None = None                      # "14 (catorce) materias de la carrera"
     itinerario: int | None = None                             # n° de semestre sugerido
 
@@ -146,6 +159,7 @@ def _normalizar_carrera(c: dict) -> Carrera:
     nombres = [limpiar_espacios(m.get("asignatura", "")).rstrip(" *") for m in plan]
     materias: dict[str, Materia] = {}
     por_clave: dict[str, str] = {}
+    crudas: dict[str, list[str] | str | None] = {}      # correlativas tal cual el JSON
     for m, nombre in zip(plan, nombres):
         if not nombre:
             continue
@@ -153,14 +167,14 @@ def _normalizar_carrera(c: dict) -> Carrera:
         if mid in materias:   # repetida en el plan
             continue
         semanal, total = _entero(m.get("carga_horaria_semanal")), _entero(m.get("carga_horaria_total"))
-        materias[mid] = Materia(mid, nombre, _regimen(m.get("regimen_de_cursada"), semanal, total), semanal, total,
-                                correlativas_texto=m.get("correlativas"))
+        materias[mid] = Materia(mid, nombre, _regimen(m.get("regimen_de_cursada"), semanal, total), semanal, total)
+        crudas[mid] = m.get("correlativas")
         por_clave[clave(nombre)] = mid
 
     # Correlativas: el script ya las separó, pero se vuelven a unir y se buscan los
     # nombres del plan dentro del texto (robusto a guiones, mayúsculas y numerales).
     for mat in materias.values():
-        crudo = mat.correlativas_texto
+        crudo = crudas[mat.id]
         if not crudo or isinstance(crudo, str) and clave(crudo).startswith("no tiene"):
             continue
         texto = " • ".join(crudo) if isinstance(crudo, list) else str(crudo)
@@ -203,14 +217,6 @@ def _normalizar_carrera(c: dict) -> Carrera:
         duracion=_texto(c.get("duracion")), titulo=None if error else titulo, modalidad=_texto(c.get("modalidad")),
         ambitos=[limpiar_espacios(a) for a in c.get("ambitos_desempeno") or [] if limpiar_espacios(a)],
         materias=materias, itinerarios=itinerarios, error=error,
-    )
-
-
-def carreras() -> dict[str, Carrera]:
-    return almacen.leer_cacheado(
-        config.CARRERAS_JSON,
-        lambda datos: {cr.id: cr for cr in (_normalizar_carrera(c) for c in datos or [])},
-        "carreras", defecto=[],
     )
 
 
@@ -271,15 +277,176 @@ def _normalizar_oferta(datos: list[dict] | None) -> dict[str, Actividad]:
     return actividades
 
 
+# ------------------------------------------------------------------ #
+# Guardar en la base
+# ------------------------------------------------------------------ #
+def _insertar(con, tabla, filas: list[dict]) -> None:
+    for i in range(0, len(filas), 500):
+        con.execute(insert(tabla), filas[i:i + 500])
+
+
+def guardar_carreras(con, crudas: list[dict], solo_si_falta: bool = False) -> None:
+    """Agrega o reemplaza esas carreras (en el formato de carreras.json). Las demás quedan como están."""
+    orden = dict(con.execute(select(t.carrera.c.id, t.carrera.c.orden)).all())
+    nuevas = {c.id: c for c in map(_normalizar_carrera, crudas) if not (solo_si_falta and c.id in orden)}
+    con.execute(delete(t.carrera).where(t.carrera.c.id.in_(nuevas)))        # se lleva sus materias e itinerarios
+    siguiente = max(orden.values(), default=-1) + 1
+    carreras_, materias, correlativas, itinerarios = [], [], [], []
+    for c in nuevas.values():
+        if c.id not in orden:
+            orden[c.id], siguiente = siguiente, siguiente + 1
+        carreras_.append({"id": c.id, "orden": orden[c.id], "nombre": c.nombre, "url": c.url, "duracion": c.duracion,
+                          "titulo": c.titulo, "modalidad": c.modalidad, "ambitos": c.ambitos, "error": c.error})
+        for i, m in enumerate(c.materias.values()):
+            materias.append({"carrera_id": c.id, "id": m.id, "orden": i, "nombre": m.nombre, "regimen": m.regimen,
+                             "carga_semanal": m.carga_semanal, "carga_total": m.carga_total,
+                             "requiere_cantidad": m.requiere_cantidad, "itinerario": m.itinerario})
+            correlativas += [{"carrera_id": c.id, "materia_id": m.id, "correlativa_id": x, "orden": j}
+                             for j, x in enumerate(dict.fromkeys(m.correlativas))]
+        itinerarios += [{"carrera_id": c.id, "orden": i, **it} for i, it in enumerate(c.itinerarios)]
+    for tabla, filas in ((t.carrera, carreras_), (t.materia, materias), (t.correlativa, correlativas), (t.itinerario, itinerarios)):
+        _insertar(con, tabla, filas)
+    _nueva_version(con)
+
+
+def guardar_oferta(con, crudas: list[dict]) -> int:
+    """Reemplaza toda la oferta (en el formato de periodo_con_materias.json)."""
+    con.execute(delete(t.actividad))        # se lleva sus comisiones y horarios
+    actividades, comisiones, horarios = [], [], []
+    for i, a in enumerate(_normalizar_oferta(crudas).values()):
+        actividades.append({"id": a.id, "orden": i, "codigo": a.codigo_actividad, "nombre": a.nombre,
+                            "inicio_dictado": a.inicio_dictado, "fin_dictado": a.fin_dictado, "modalidad": a.modalidad})
+        for c in a.comisiones:
+            comisiones.append({"id": len(comisiones) + 1, "actividad_id": a.id, "codigo": c.codigo, "docentes": c.docentes})
+            horarios += [{"id": len(horarios) + 1 + j, "comision_id": len(comisiones), **vars(x)} for j, x in enumerate(c.clases)]
+    for tabla, filas in ((t.actividad, actividades), (t.comision, comisiones), (t.horario, horarios)):
+        _insertar(con, tabla, filas)
+    _nueva_version(con)
+    return len(actividades)
+
+
+def leer_dato(clave_: str, defecto=None, con=None):
+    if con is None:
+        with db.leer() as con:
+            return leer_dato(clave_, defecto, con)
+    valor = con.execute(select(t.dato.c.valor).where(t.dato.c.clave == clave_)).scalar()
+    return defecto if valor is None else valor
+
+
+def guardar_dato(con, clave_: str, valor) -> None:
+    if not con.execute(t.dato.update().where(t.dato.c.clave == clave_).values(valor=valor)).rowcount:
+        con.execute(insert(t.dato).values(clave=clave_, valor=valor))
+
+
+def guardar_periodo(con, meta: dict) -> None:
+    guardar_dato(con, "periodo", meta)
+    _nueva_version(con)
+
+
+def _nueva_version(con) -> None:
+    """Avisa a todos los procesos que tienen que volver a leer carreras y oferta."""
+    guardar_dato(con, "version", uuid.uuid4().hex)
+
+
+@contextmanager
+def cambiar():
+    """Como db.escribir(), para guardar carreras, oferta o período: el cambio se ve enseguida."""
+    with db.escribir() as con:
+        yield con
+    _memoria["revisado"] = 0.0
+
+
+# ------------------------------------------------------------------ #
+# Cargar los JSON
+# ------------------------------------------------------------------ #
+_FUENTES = ((config.CARRERAS_JSON, guardar_carreras), (config.PERIODO_JSON, guardar_oferta), (config.PERIODO_META_JSON, guardar_periodo))
+_vistos: dict[Path, float] = {}
+_cargando = threading.Lock()
+
+
+def preparar() -> None:
+    """Carga en la base los JSON que sean nuevos o hayan cambiado (por ejemplo, después de correr un script o de
+    un `git pull`). Si el archivo es el mismo no hace nada: lo que se haya actualizado en la base no se pisa."""
+    with _cargando:
+        for ruta, guardar in _FUENTES:
+            fecha = ruta.stat().st_mtime if ruta.exists() else None
+            if fecha is None or _vistos.get(ruta) == fecha:
+                continue
+            crudo = ruta.read_bytes()
+            nombre, huella = f"archivo:{ruta.name}", hashlib.sha256(crudo.replace(b"\r\n", b"\n")).hexdigest()
+            if leer_dato(nombre) != huella:
+                try:
+                    with db.escribir() as con:
+                        guardar_dato(con, nombre, huella)
+                        guardar(con, json.loads(crudo))
+                except (IntegrityError, OperationalError):      # lo estaba cargando otro proceso
+                    if leer_dato(nombre) != huella:
+                        raise
+            _vistos[ruta] = fecha
+
+
+# ------------------------------------------------------------------ #
+# Leer de la base. Queda en memoria hasta que cambie
+# ------------------------------------------------------------------ #
+_memoria: dict = {"version": None, "revisado": 0.0}
+_leyendo = threading.Lock()
+SEGUNDOS_REVISION = 5       # cada cuánto se fija si otro proceso cambió algo
+
+
+def _al_dia() -> dict:
+    global _memoria
+    if reloj.monotonic() - _memoria["revisado"] < SEGUNDOS_REVISION and _memoria["revisado"]:
+        return _memoria
+    with _leyendo:
+        preparar()
+        revisado = reloj.monotonic()
+        if leer_dato("version", "") != _memoria["version"]:
+            with db.leer(foto=True) as con:
+                _memoria = {"version": leer_dato("version", "", con), "carreras": _leer_carreras(con), "oferta": _leer_oferta(con),
+                            "periodo": leer_dato("periodo", {}, con), "por_carrera": {}}
+        _memoria["revisado"] = revisado
+        return _memoria
+
+
+def _leer_carreras(con) -> dict[str, Carrera]:
+    res = {}
+    for f in con.execute(select(t.carrera).order_by(t.carrera.c.orden)).mappings():
+        res[f["id"]] = Carrera(f["id"], f["nombre"], f["url"], f["duracion"], f["titulo"], f["modalidad"], f["ambitos"], {}, [], f["error"])
+    for f in con.execute(select(t.materia).order_by(t.materia.c.orden)).mappings():
+        res[f["carrera_id"]].materias[f["id"]] = Materia(
+            f["id"], f["nombre"], f["regimen"], f["carga_semanal"], f["carga_total"],
+            requiere_cantidad=f["requiere_cantidad"], itinerario=f["itinerario"])
+    for f in con.execute(select(t.correlativa).order_by(t.correlativa.c.orden)).mappings():
+        res[f["carrera_id"]].materias[f["materia_id"]].correlativas.append(f["correlativa_id"])
+    for f in con.execute(select(t.itinerario).order_by(t.itinerario.c.orden)).mappings():
+        res[f["carrera_id"]].itinerarios.append({"titulo": f["titulo"], "semestres": f["semestres"]})
+    return res
+
+
+def _leer_oferta(con) -> dict[str, Actividad]:
+    clases: dict[int, list[Clase]] = defaultdict(list)
+    for f in con.execute(select(t.horario).order_by(t.horario.c.id)).mappings():
+        clases[f["comision_id"]].append(Clase(**{k: v for k, v in f.items() if k not in ("id", "comision_id")}))
+    comisiones: dict[str, list[Comision]] = defaultdict(list)
+    for f in con.execute(select(t.comision).order_by(t.comision.c.id)).mappings():
+        comisiones[f["actividad_id"]].append(Comision(f["codigo"], f["docentes"], clases[f["id"]]))
+    return {f["id"]: Actividad(f["codigo"], f["nombre"], f["inicio_dictado"], f["fin_dictado"], f["modalidad"], comisiones[f["id"]])
+            for f in con.execute(select(t.actividad).order_by(t.actividad.c.orden)).mappings()}
+
+
+def carreras() -> dict[str, Carrera]:
+    return _al_dia()["carreras"]
+
+
 def oferta() -> dict[str, Actividad]:
-    return almacen.leer_cacheado(config.PERIODO_JSON, _normalizar_oferta, "oferta", defecto=[])
+    return _al_dia()["oferta"]
 
 
 def periodo_actual() -> dict:
     """Año y semestre de la oferta cargada. Lo escribe el scraping (a partir del
     nombre del PDF) o se fija con PUT /oferta/periodo. Si no hay datos, se deduce
     de la fecha: de agosto en adelante, 2° semestre."""
-    meta = almacen.leer(config.PERIODO_META_JSON, {}) or {}
+    meta = _al_dia()["periodo"]
     if not meta.get("anio") or not meta.get("semestre"):
         hoy = date.today()
         meta = {**meta, "anio": hoy.year, "semestre": 2 if hoy.month >= 8 else 1, "deducido": True}
@@ -288,14 +455,13 @@ def periodo_actual() -> dict:
 
 def oferta_de_carrera(carrera: Carrera) -> dict[str, list[Comision]]:
     """{materia_id: [comisiones]} para las materias del plan que figuran en la oferta."""
-    mtimes = tuple(p.stat().st_mtime if p.exists() else -1 for p in (config.PERIODO_JSON, config.CARRERAS_JSON))
-    clave_cache = (carrera.id, mtimes)
-    if clave_cache in _oferta_carrera:
-        return _oferta_carrera[clave_cache]
+    memoria = _al_dia()
+    if carrera.id in memoria["por_carrera"]:
+        return memoria["por_carrera"][carrera.id]
     por_clave = {clave(m.nombre): m.id for m in carrera.materias.values()}
     res: dict[str, list[Comision]] = {}
     variantes: dict[str, list[Comision]] = {}
-    for act in oferta().values():
+    for act in memoria["oferta"].values():
         mid = mejor_coincidencia(act.nombre, por_clave, umbral=0.9)
         if mid:
             res.setdefault(mid, []).extend(act.comisiones)
@@ -308,11 +474,8 @@ def oferta_de_carrera(carrera: Carrera) -> dict[str, list[Comision]]:
             variantes.setdefault(mid, []).extend(Comision(f"{c.codigo} · {tema}", c.docentes, c.clases) for c in act.comisiones)
     for mid, comisiones in variantes.items():
         res.setdefault(mid, comisiones)      # solo si la materia no figura con su propio nombre
-    _oferta_carrera[clave_cache] = res
+    memoria["por_carrera"][carrera.id] = res
     return res
-
-
-_oferta_carrera: dict = {}
 
 
 # Las anuales no figuran en la oferta del 2° semestre. Para las que tienen siempre el mismo

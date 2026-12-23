@@ -1,0 +1,8 @@
+# Todo lo anterior, más leer el PDF de la oferta (src/scrapper) y los tests. Para la PC, no para el servidor
+-r requirements.txt
+
+pandas>=2.2.3
+pdfplumber==0.11.4
+
+pytest==8.3.4
+httpx==0.28.1

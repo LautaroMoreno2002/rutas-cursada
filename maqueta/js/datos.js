@@ -1,10 +1,15 @@
 /*
  * Capa de datos: todas las vistas piden la información acá, y acá se llama a la API (src/api).
- * Si la API corre en otra dirección, alcanza con cambiar API_BASE.
+ * La web la entrega la propia API, así que es la misma dirección en una PC o en un servidor.
+ * Solo si la web se publica aparte hay que poner acá la dirección de la API (y la de la web en CORS_ORIGENES).
  */
 const Datos = (() => {
-  const API_BASE = "http://localhost:8000";
+  const API_BASE = "";
   const LLAVE = "rutas-sesion";
+
+  // Abierta con doble clic no puede hablar con la API: si está levantada en esta PC, se pasa a esa dirección
+  const archivo = location.protocol === "file:";
+  if (archivo) fetch("http://localhost:8000/estado", { mode: "no-cors" }).then(() => location.replace("http://localhost:8000/" + location.hash), () => {});
 
   // El token de la sesión queda en el navegador, así no hay que ingresar cada vez
   let token = null;
@@ -22,7 +27,8 @@ const Datos = (() => {
     try {
       r = await fetch(API_BASE + ruta, { method: metodo, headers, body: cuerpo && JSON.stringify(cuerpo) });
     } catch (_) {
-      throw new Error(`No hay conexión con la API en ${API_BASE}. Levantala desde la raíz del repo con: python iniciar.py`);
+      throw new Error(archivo ? "Para abrir la web corré, desde la raíz del repo: python iniciar.py"
+        : "No hay conexión con el servidor. Probá de nuevo en un momento.");
     }
     if (!r.ok) {
       const { detail } = await r.json().catch(() => ({}));

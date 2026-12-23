@@ -1,28 +1,39 @@
-"""Contraseñas y sesiones, solo con la biblioteca estándar.
+"""Contraseñas y sesiones.
 
 * La contraseña nunca se guarda: se guarda su hash (scrypt con sal propia).
-* Al ingresar se entrega un token "<id de usuario>.<secreto>". En el archivo del
-  usuario queda solo el hash del secreto y la fecha en que vence.
+* Al ingresar se entrega un token "<id de usuario>.<secreto>". En la base queda solo
+  el hash del secreto y la fecha en que vence.
+* Con muchas contraseñas equivocadas seguidas, esa cuenta tiene que esperar unos minutos.
 """
 from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.exc import IntegrityError
+
 from api import usuarios
+from db import db, tablas as t
 
 DIAS_SESION = 30
 MINUTOS_CODIGO = 15
+MAX_INTENTOS, MINUTOS_ESPERA = 10, 15
 LETRAS_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # sin las que se confunden: 0 y O, 1, I y L
 _bearer = HTTPBearer(auto_error=False, description="Token que devuelven /auth/registro y /auth/login")
 
 
+_a_la_vez = threading.Semaphore(4)       # cada cálculo ocupa 16 MB: que muchos juntos no llenen un servidor chico
+
+
 def _scrypt(clave: str, sal: bytes) -> str:
-    return hashlib.scrypt(clave.encode(), salt=sal, n=2**14, r=8, p=1).hex()
+    with _a_la_vez:
+        return hashlib.scrypt(clave.encode(), salt=sal, n=2**14, r=8, p=1).hex()
 
 
 def cifrar(clave: str) -> str:
@@ -33,6 +44,29 @@ def cifrar(clave: str) -> str:
 def coincide(clave: str, guardada: str) -> bool:
     sal, esperado = guardada.split("$")
     return secrets.compare_digest(_scrypt(clave, bytes.fromhex(sal)), esperado)
+
+
+def frenar(email: str) -> None:
+    """429 si esa cuenta ya tuvo demasiados intentos fallidos."""
+    desde = (datetime.now(timezone.utc) - timedelta(minutes=MINUTOS_ESPERA)).isoformat()
+    with db.leer() as con:
+        n = con.execute(select(t.intento.c.cantidad).where(t.intento.c.email == email.lower(), t.intento.c.desde > desde)).scalar()
+    if (n or 0) >= MAX_INTENTOS:
+        raise HTTPException(429, f"Demasiados intentos. Probá de nuevo en {MINUTOS_ESPERA} minutos")
+
+
+def anotar_intento(email: str, bien: bool) -> None:
+    email, ahora = email.lower(), datetime.now(timezone.utc)
+    i = t.intento
+    try:
+        with db.escribir() as con:
+            con.execute(delete(i).where(i.c.desde <= (ahora - timedelta(minutes=MINUTOS_ESPERA)).isoformat()))
+            if bien:
+                con.execute(delete(i).where(i.c.email == email))
+            elif not con.execute(update(i).where(i.c.email == email).values(cantidad=i.c.cantidad + 1)).rowcount:
+                con.execute(insert(i).values(email=email, cantidad=1, desde=ahora.isoformat()))
+    except IntegrityError:      # dos primeros intentos a la vez: con uno alcanza
+        pass
 
 
 def _hash(secreto: str) -> str:

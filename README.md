@@ -42,10 +42,10 @@ Con el entorno virtual activo, instalar las dependencias principales del proyect
 pip install -r requirements.txt
 ```
 
-Para ejecutar el script de extracción de períodos académicos, también es necesario instalar las siguientes dependencias adicionales:
+Para leer el PDF de la oferta y correr los tests hacen falta algunas más:
 
 ```bash
-pip install pdfplumber pandas openpyxl
+pip install -r requirements-dev.txt
 ```
 
 ---
@@ -94,8 +94,7 @@ Como resultado se obtendrá el archivo PDF descargado y un archivo Excel con los
 
 ## Front y Excel de ejemplo
 
-- `maqueta/`: la web, conectada a la API. Con la API levantada se abre con doble clic en `maqueta/index.html`, y pide
-  crear una cuenta o ingresar. Ver [`maqueta/README.md`](maqueta/README.md).
+- `maqueta/`: la web, que entrega la propia API. Pide crear una cuenta o ingresar. Ver [`maqueta/README.md`](maqueta/README.md).
 - `ejemplos-excel/`: caminos de cursada de ejemplo con el formato de la planilla de rutas, calculados con los planes y
   la oferta real del 2° semestre 2026.
 
@@ -107,10 +106,11 @@ El script `extractor-carreras.py` se encarga del scraping de las carreras y sus 
 
 ---
 
-## API (FastAPI, sin base de datos)
+## API (FastAPI) y base de datos
 
-La carpeta `src/api` expone por HTTP los datos que generan los scripts y guarda los datos del
-estudiante en archivos JSON. No necesita base de datos.
+La carpeta `src/api` entrega la web, expone los datos que generan los scripts y guarda los del estudiante. Todo queda en una
+base de datos, que se elige con `DATABASE_URL`: SQLite si está vacía, MySQL o PostgreSQL. Para publicarla en un VPS, Render o
+Vercel, ver [`DESPLIEGUE.md`](DESPLIEGUE.md).
 
 ### Levantarla
 
@@ -119,33 +119,43 @@ python -m pip install -r requirements.txt
 python iniciar.py
 ```
 
-`iniciar.py` levanta la API y abre la web en el navegador. Se corta con `Ctrl + C`. Para levantar solo la API:
-`python -m uvicorn api.main:app --reload --app-dir src`.
+`iniciar.py` levanta todo y abre http://localhost:8000. Se corta con `Ctrl + C`. En un servidor, el programa es
+`uvicorn app:app`.
 
-Los comandos se corren desde la raíz del repo. Los datos de la UNGS ya vienen en `src/data`. El `.env`
-(copia de `.env.example`) solo hace falta para volver a scrapear.
+Los comandos se corren desde la raíz del repo. Los datos de la UNGS ya vienen en `src/data`. El `.env` (copia de
+`.env.example`) solo hace falta para usar otra base, mandar emails o volver a scrapear.
 
 * Documentación interactiva (probar cada endpoint desde el navegador): http://localhost:8000/docs
 * Qué datos hay cargados: http://localhost:8000/estado
 
-### Archivos
+### Tablas
 
-| Archivo (en `src/data`) | Quién lo escribe | Contenido |
-|---|---|---|
-| `carreras.json` | `extractor-carreras.py` o `POST /scraping/carreras` | Carreras, plan, correlativas, itinerarios, ámbitos |
-| `periodo_con_materias.json` | `leer-periodo.py` o `POST /scraping/periodo` | Comisiones, días y horarios |
-| `periodo_meta.json` | la API | Año y semestre de la oferta cargada |
-| `usuarios/<id>.json` | la API | Un archivo por cuenta: datos, foto, carreras, materias, preferencias y la contraseña **cifrada**. No se sube al repo |
-| `resenas.json` | la API | Opiniones de aulas y comisiones |
-| `scraping_estado.json` | la API | Estado y salida del último scraping |
+Se crean solas. Están definidas en `src/db/tablas.py` y la conexión en `src/db/db.py`; `python src/db/db.py` muestra
+cuántas filas tiene cada una.
 
-La API lee `carreras.json` y `periodo_con_materias.json` tal como los dejan los scripts y los normaliza al vuelo:
+| Tema | Tablas |
+|---|---|
+| Carreras y planes | `carrera`, `materia`, `correlativa`, `itinerario` |
+| Oferta del período | `actividad`, `comision`, `horario` |
+| Estudiantes | `usuario`, `sesion`, `usuario_materia`, `ruta`, `resena` |
+| Funcionamiento | `dato` (período, estado del scraping), `intento` (contraseñas equivocadas) |
+
+### De los archivos a la base
+
+| Archivo (en `src/data`) | Quién lo escribe |
+|---|---|
+| `carreras.json` | `extractor-carreras.py` |
+| `periodo_con_materias.json` | `leer-periodo.py` |
+| `periodo_meta.json` | a mano: año y semestre de esa oferta |
+
+La API carga esos archivos tal como los dejan los scripts, y al guardarlos en la base:
 - les asigna ids (slugs, ej. `licenciatura-en-sistemas`, `programacion-iii`);
 - resuelve las correlativas contra los nombres del plan (sin importar mayúsculas, acentos o guiones);
 - asocia los nombres del itinerario aunque no coincidan exacto ("Especificación…" / "Especificaciones…");
 - une las comisiones repetidas del formato sin aulas y separa días y horarios.
 
-Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
+Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse. Un archivo que no cambió no se vuelve a cargar,
+así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda directo en la base.
 
 ### Endpoints
 
@@ -158,7 +168,7 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET | `/carreras/{id}/correlativas?aprobadas=...` | Árbol (nodos/aristas, nivel, estado) y % de avance |
 | GET | `/carreras/{id}/oferta` | Comisiones del período para el plan, materias sin oferta y anuales que esperan al 1° semestre |
 | GET | `/oferta?q=&dia=&aula=` | Oferta completa del período |
-| GET/PUT | `/oferta/periodo` | Año y semestre de la oferta |
+| GET/PUT | `/oferta/periodo` | Año y semestre de la oferta. Cambiarlo requiere `X-Admin-Token` |
 | GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
 | POST | `/auth/registro` | Crear cuenta: `nombre`, `email`, `clave`, `carreras`, `preferencias`. Devuelve el token |
 | POST | `/auth/login` · `/auth/salir` | Ingresar (devuelve el token) · cerrar la sesión |
@@ -169,7 +179,7 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | PUT | `/yo/aprobadas` 🔒 | Pasar a aprobadas todas las regularizadas de una carrera |
 | PUT/DELETE | `/yo/materias/{materia}` 🔒 | Una materia con detalle: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre` |
 | GET | `/yo/avance` 🔒 | % de avance, promedio y finales pendientes en cada una de mis carreras |
-| GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
+| GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5). Opinar y borrar las propias 🔒 |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
 | GET/POST | `/yo/rutas/{id}` 🔒 | Mis rutas en esa carrera: listar / guardar un camino o empezar una propia |
@@ -178,10 +188,10 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET | `/yo/rutas/{id}/{ruta}/excel` 🔒 | Una ruta en `.xlsx` |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
 | POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
-| GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
+| GET | `/scraping/estado` | En curso / ok / error. Con `X-Admin-Token`, también la salida de los scripts |
 
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
-sal propia; del token solo se guarda el hash.
+sal propia; del token solo se guarda el hash. Después de 10 contraseñas equivocadas, esa cuenta espera 15 minutos.
 
 Para que los códigos lleguen por email hay que completar los `SMTP_*` del `.env` (ver `.env.example`). Sin eso, el
 código aparece en la terminal de la API.
@@ -272,8 +282,8 @@ se le puede pasar `url_pdf`. El año y semestre se toman del nombre del PDF (`Of
 
 **Nunca se pisan datos buenos con datos rotos:**
 - Carreras: si una carrera vuelve con error o sin plan de estudios (por ejemplo, porque cambió el HTML), se conserva la
-  versión anterior. Si ninguna trae plan, `carreras.json` no se toca.
-- Período: `leer-periodo.py` escribe en un archivo temporal y `periodo_con_materias.json` se reemplaza solo si la oferta
+  versión anterior. Si ninguna trae plan, no se cambia nada.
+- Período: `leer-periodo.py` escribe en un archivo temporal y la oferta se reemplaza solo si la
   nueva tiene actividades y no es mucho más chica que la anterior (menos de la mitad se considera incompleta).
 - Si el PDF es el mismo que la vez anterior (se compara su hash SHA-256), no se reprocesa.
 - `"forzar": true` saltea estos dos últimos controles cuando sabés que el cambio es correcto.

@@ -18,6 +18,7 @@ src/data/materias_del_periodo.json
 src/data/scraping_estado.json
 src/data/resenas.json
 src/data/usuarios/
+src/data/rutas.db*
 build/
 develop-eggs/
 dist/

@@ -1,5 +1,5 @@
 """
-Levanta la API y abre la web en el navegador:
+Levanta todo en esta computadora y abre la web en el navegador:
 
     python iniciar.py
 
@@ -16,8 +16,8 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 RAIZ = Path(__file__).resolve().parent
-WEB = RAIZ / "maqueta" / "index.html"
-PUERTO = 8000       # el mismo que API_BASE en maqueta/js/datos.js
+PUERTO = int(os.getenv("PORT") or 8000)
+WEB = f"http://localhost:{PUERTO}"
 
 abrir = build_opener(ProxyHandler({})).open     # sin proxy: es esta misma computadora
 
@@ -31,8 +31,8 @@ def api_lista() -> bool:
 
 
 def abrir_web():
-    print(f"\n  Web: {WEB.as_uri()}\n  Si no se abre sola, abrí ese archivo con doble clic.\n", flush=True)
-    webbrowser.open(WEB.as_uri())
+    print(f"\n  Web: {WEB}\n  Si no se abre sola, abrí esa dirección en el navegador.\n", flush=True)
+    webbrowser.open(WEB)
 
 
 def esperar_y_abrir():
@@ -46,15 +46,15 @@ def esperar_y_abrir():
 def main():
     os.chdir(RAIZ)
     if api_lista():
-        print("La API ya estaba levantada.")
+        print("Ya estaba levantada.")
         return abrir_web()
-    faltan = [m for m in ("fastapi", "uvicorn", "email_validator", "pandas", "openpyxl", "bs4", "pdfplumber", "dotenv")
+    faltan = [m for m in ("fastapi", "uvicorn", "email_validator", "openpyxl", "dotenv", "sqlalchemy")
               if not find_spec(m)]
     if faltan:
         sys.exit(f"Faltan dependencias ({', '.join(faltan)}). Corré:\n\n    python -m pip install -r requirements.txt\n")
     import uvicorn
     threading.Thread(target=esperar_y_abrir, daemon=True).start()
-    uvicorn.run("api.main:app", app_dir="src", port=PUERTO, reload=True, reload_dirs=["src"])
+    uvicorn.run("app:app", port=PUERTO, reload=True, reload_dirs=["src"])
 
 
 if __name__ == "__main__":
