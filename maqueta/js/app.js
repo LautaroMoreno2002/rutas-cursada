@@ -312,7 +312,7 @@ const rutas = {
         e?.preventDefault();
         let pedido;
         try {
-          pedido = { aprobadas: cursadas, preferencias: { ...leerPreferencias(form), ...leerInicio(form) } };
+          pedido = { aprobadas: cursadas, preferencias: { ...leerPreferencias(form), ...leerInicio(form, periodo) } };
         } catch (err) { return toast(err.message); }
         boton.disabled = true;
         resultado.innerHTML = `<div class="tarjeta">${cargando("Armando caminos…")}</div>`;
@@ -339,10 +339,10 @@ const rutas = {
       const hash = `#/rutas/${id}/${ruta}`;
       if (location.hash === hash) navegar(); else location.hash = hash;
     };
-    const nueva = () => montarInicio(abrirDialogo(Vistas.nombreRuta("Mi ruta", periodo), async (f) => {
-      const preferencias = { ...Estado.usuario.preferencias, ...leerInicio(f) };
+    const nueva = () => abrirDialogo(Vistas.nombreRuta("Mi ruta", periodo), async (f) => {
+      const preferencias = { ...Estado.usuario.preferencias, ...leerInicio(f, periodo) };
       await abrir((await Datos.crearRuta(id, { nombre: f.nombre.value, preferencias, elegir: false })).id);
-    }), periodo);
+    });
     if (!Estado.usuario.rutas[id]) return { html: Vistas.sinRutas(carreras, id), seccion: "rutas", montar() {
       $("#sel-carrera").addEventListener("change", elegirCarrera);
       $("#btn-nueva").addEventListener("click", nueva);
@@ -449,13 +449,16 @@ const rutas = {
   },
   plan: (id) => rutas.rutas(id),      // así se llamaba antes esta pantalla
 
-  async oferta(id) {
+  async oferta(id, cual = "") {
     id = await carreraConPlan(id);
-    const [carreras, of] = await Promise.all([carrerasDelSelector(id), cacheado(`of-${id}`, () => Datos.oferta(id))]);
-    return { html: Vistas.oferta(carreras, id, of), seccion: "oferta", montar() {
+    const periodos = await cacheado("periodos", Datos.periodos);
+    if (!periodos.some((p) => p.id === cual && !p.vigente)) cual = "";
+    const [carreras, of] = await Promise.all([carrerasDelSelector(id), cacheado(`of-${id}${cual}`, () => Datos.oferta(id, cual))]);
+    return { html: Vistas.oferta(carreras, id, of, periodos), seccion: "oferta", montar() {
       const pintar = () => ($("#of-cuerpo").innerHTML = Vistas.filasOferta(of.materias, $("#of-q").value, $("#of-dia").value, $("#of-turno").value));
       ["#of-q", "#of-dia", "#of-turno"].forEach((s) => $(s).addEventListener("input", pintar));
-      $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/oferta/${e.target.value}`));
+      $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/oferta/${e.target.value}/${cual}`));
+      $("#of-periodo")?.addEventListener("change", (e) => (location.hash = `#/oferta/${id}/${e.target.value}`));
       pintar();
     } };
   },
@@ -540,6 +543,33 @@ const rutas = {
         const preferencias = leerPreferencias($("#form-horarios"));
         Estado.usuario = await Datos.guardarPreferencias(preferencias);
         guardado = JSON.stringify(preferencias);
+      } };
+    }
+    if (seccion === "periodos" && Estado.usuario.admin) {
+      const esta = vuelta, [periodos, imp] = await Promise.all([Datos.periodos(), Datos.importacion()]);
+      /** Cambiaron los horarios: lo que estaba en memoria ya no sirve. */
+      const recargar = () => { Estado.cache.clear(); return navegar({ arriba: false }); };
+      const seguir = async () => {
+        while (esta === vuelta) {
+          await new Promise((listo) => setTimeout(listo, 2000));
+          const estado = await Datos.importacion().catch(() => ({ estado: "en_curso" }));      // si se cortó la conexión, insiste
+          if (estado.estado !== "en_curso") return esta === vuelta && recargar();
+        }
+      };
+      return { html: Vistas.configuracion(seccion, Vistas.configPeriodos(periodos, imp)), seccion: "configuracion", montar() {
+        if (imp?.estado === "en_curso") seguir();
+        $$("[data-vigente]").forEach((b) => b.addEventListener("click", conBoton(async () => {
+          const p = periodos[b.dataset.vigente];
+          if (!confirm(`¿Usar los horarios del ${nombrePeriodo(p)} como vigentes? Las rutas de todas las cuentas pasan a calcularse con esos.`)) return;
+          await Datos.elegirVigente(p);
+          await recargar();
+          toast(`El período vigente es el ${nombrePeriodo(p)}`);
+        })));
+        alEnviar($("#form-importar"), async (f) => {
+          if (!f.anio.value !== !f.semestre.value) throw new Error("Completá el semestre y el año, o dejá los dos según el PDF");
+          await Datos.importarPeriodo({ url_pdf: f.url.value.trim() || null, anio: +f.anio.value || null, semestre: +f.semestre.value || null, forzar: f.forzar.checked });
+          await navegar({ arriba: false });
+        });
       } };
     }
     id = await carreraConPlan(id);
@@ -676,6 +706,7 @@ async function navegar({ arriba = true } = {}) {
   cerrarMenus();
   Edicion.abrir(vista.guardar);
   vista.montar?.();
+  $(".pestanas [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });      // en el celular no entran todas
   if (arriba) window.scrollTo(0, 0);
   periodoActual().then((p) => ($("#pie-periodo").textContent = `${p.semestre}° semestre ${p.anio}`)).catch(() => {});
 }

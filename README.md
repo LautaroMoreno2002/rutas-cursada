@@ -136,9 +136,9 @@ cuántas filas tiene cada una.
 | Tema | Tablas |
 |---|---|
 | Carreras y planes | `carrera`, `materia`, `correlativa`, `itinerario` |
-| Oferta del período | `actividad`, `comision`, `horario` |
+| Oferta de cada período | `periodo` (uno solo es el vigente), `actividad`, `comision`, `horario` |
 | Estudiantes | `usuario`, `sesion`, `usuario_materia`, `ruta`, `resena` |
-| Funcionamiento | `dato` (período, estado del scraping), `intento` (contraseñas equivocadas) |
+| Funcionamiento | `dato` (estado del scraping, archivos ya cargados), `intento` (contraseñas equivocadas) |
 
 ### De los archivos a la base
 
@@ -146,7 +146,7 @@ cuántas filas tiene cada una.
 |---|---|
 | `carreras.json` | `extractor-carreras.py` |
 | `periodo_con_materias.json` | `leer-periodo.py` |
-| `periodo_meta.json` | a mano: año y semestre de esa oferta |
+| `periodo_meta.json` | a mano: año y semestre de esa oferta. Cargar otro período no borra los que ya estaban en la base |
 
 La API carga esos archivos tal como los dejan los scripts, y al guardarlos en la base:
 - les asigna ids (slugs, ej. `licenciatura-en-sistemas`, `programacion-iii`);
@@ -166,10 +166,11 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 | GET | `/carreras/{id}/materias` y `/materias/{materia_id}` | Plan; una materia con qué habilita y sus comisiones |
 | GET | `/carreras/{id}/itinerarios` · `/ambitos` | Itinerarios sugeridos · ámbitos de desempeño |
 | GET | `/carreras/{id}/correlativas?aprobadas=...` | Árbol (nodos/aristas, nivel, estado) y % de avance |
-| GET | `/carreras/{id}/oferta` | Comisiones del período para el plan, materias sin oferta y anuales que esperan al 1° semestre |
-| GET | `/oferta?q=&dia=&aula=` | Oferta completa del período |
-| GET/PUT | `/oferta/periodo` | Año y semestre de la oferta. Cambiarlo requiere `X-Admin-Token` |
-| GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
+| GET | `/carreras/{id}/oferta` | Comisiones del período vigente para el plan, materias sin oferta y anuales que esperan al 1° semestre |
+| GET | `/oferta?q=&dia=&aula=` | Oferta completa del período vigente. Las dos aceptan `periodo=2026-1` para consultar otro guardado |
+| GET | `/oferta/periodos` | Los períodos guardados |
+| GET/PUT | `/oferta/periodo` | El vigente: ver / elegir cuál de los guardados es (`anio`, `semestre`) 🔑 |
+| GET | `/aulas` | Aulas de la oferta vigente con su puntaje promedio |
 | POST | `/auth/registro` | Crear cuenta: `nombre`, `email`, `clave`, `carreras`, `preferencias`. Devuelve el token |
 | POST | `/auth/login` · `/auth/salir` | Ingresar (devuelve el token) · cerrar la sesión |
 | POST | `/auth/olvide` · `/auth/restablecer` | Pedir por email un código (vence en 15 minutos) · elegir otra contraseña con el código |
@@ -187,12 +188,14 @@ así no pisa lo que se haya actualizado con `POST /scraping/*`, que guarda direc
 | GET/PUT/DELETE | `/yo/rutas/{id}/{ruta}` 🔒 | Una ruta: ver / cambiar / borrar. Con `"guardar": false` muestra cómo quedaría. `elegida` sirve como `{ruta}` |
 | PUT | `/yo/rutas/{id}/{ruta}/elegir` 🔒 | Que sea la ruta elegida |
 | GET | `/yo/rutas/{id}/{ruta}/excel` 🔒 | Una ruta en `.xlsx` |
-| POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
-| POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
-| GET | `/scraping/estado` | En curso / ok / error. Con `X-Admin-Token`, también la salida de los scripts |
+| POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`) 🔑 |
+| POST | `/scraping/periodo` | Guarda la oferta de un período: `extractor-periodo.py` + `leer-periodo.py` (`url_pdf`, `anio`, `semestre` y `forzar` opcionales) 🔑 |
+| GET | `/scraping/estado` | En curso / ok / error. Para quien administra, también la salida de los scripts |
 
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
 sal propia; del token solo se guarda el hash. Después de 10 contraseñas equivocadas, esa cuenta espera 15 minutos.
+
+🔑 = solo quien administra: con su sesión o con el header `X-Admin-Token` (ver "Scraping desde la API").
 
 El código para recuperar la contraseña llega por email, vence a los 15 minutos y se pueden pedir 5 por día. Para activarlo,
 `python src/api/correo.py` (ver "Emails" en [`DESPLIEGUE.md`](DESPLIEGUE.md)). Sin eso, el código aparece en la terminal de la API.
@@ -238,8 +241,8 @@ elegidos (si `trabaja` y no hay turnos, solo noche; los sábados se aceptan en c
 `sabado_cualquier_turno` sea `false`). Devuelve hasta 3 caminos (camino crítico, itinerario oficial, carga
 liviana y variantes de comisiones).
 
-Solo existe la oferta del período actual: para los semestres siguientes se usa como **estimación** (se marca con
-`fuente_oferta: "estimada"`). Si una materia no figura en la oferta, se supone que se dicta en el otro semestre.
+Los horarios son **siempre los del período vigente**, sin importar desde cuándo se calcule: con `inicio_anio: 2020` se usan los
+mismos, aunque haya guardados de esa época. En los otros semestres son una estimación (`fuente_oferta: "estimada"`). Si una materia no figura en la oferta, se supone que se dicta en el otro semestre.
 Las anuales no están en la oferta del 2° semestre: su horario fijo, si se conoce, se anota en `HORARIOS_HABITUALES`
 (`src/api/datos.py`). Hoy está el Taller de Tesina de Sistemas: jueves de 18 a 22.
 
@@ -255,7 +258,8 @@ reubica y el motivo va en `avisos`. Cuando dos se superponen queda la que está 
 Las materias que no están en la lista quedan en `sin_ubicar`. Con `"completar": true` se ubican solas, sin mover las demás.
 `proximo` es el semestre que sigue al último, con lo que se podría cursar.
 
-`GET` devuelve la ruta al día: saca lo que ya se cursó y reubica lo que quedó en un semestre que ya pasó.
+`GET` devuelve la ruta al día: saca lo que ya se cursó y reubica lo que quedó en un semestre que ya pasó. Con
+`"desde_antes": true` en `preferencias` (la web lo manda al calcular desde un semestre anterior al vigente) los pasados se conservan.
 
 El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque por semestre con la grilla de 7 a 0 hs y
 la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro
@@ -263,9 +267,15 @@ de 1, 2… semestres), más una hoja *Resumen*.
 
 ### Scraping desde la API
 
-Los endpoints que disparan el scraping están protegidos, porque tardan varios minutos y le pegan al sitio de la UNGS.
-Definí `ADMIN_TOKEN` en el `.env` y mandalo en el header `X-Admin-Token`. Si `ADMIN_TOKEN` no está definido, responden
-503. Consultar el estado (`GET /scraping/estado`) es libre.
+Importar horarios y elegir el período vigente cambia los datos de todos: lo hace una sola cuenta, desde **Configuración >
+Períodos**. Se indica cuál es con este comando, después de registrarla en la web:
+
+```bash
+python src/api/usuarios.py admin tu@email.com
+```
+
+También se puede sin una cuenta, con `ADMIN_TOKEN` en el `.env` y el header `X-Admin-Token`; si no está definido, ese camino
+queda cerrado. Para leer el PDF hace falta `requirements-dev.txt`.
 
 ```bash
 # generar un token:  python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -284,7 +294,8 @@ se le puede pasar `url_pdf`. El año y semestre se toman del nombre del PDF (`Of
 **Nunca se pisan datos buenos con datos rotos:**
 - Carreras: si una carrera vuelve con error o sin plan de estudios (por ejemplo, porque cambió el HTML), se conserva la
   versión anterior. Si ninguna trae plan, no se cambia nada.
-- Período: `leer-periodo.py` escribe en un archivo temporal y la oferta se reemplaza solo si la
+- Período: cada uno se guarda aparte. Uno posterior al vigente pasa a ser el vigente; uno anterior solo queda guardado.
+- `leer-periodo.py` escribe en un archivo temporal y la oferta de ese período se reemplaza solo si la
   nueva tiene actividades y no es mucho más chica que la anterior (menos de la mitad se considera incompleta).
 - Si el PDF es el mismo que la vez anterior (se compara su hash SHA-256), no se reprocesa.
 - `"forzar": true` saltea estos dos últimos controles cuando sabés que el cambio es correcto.

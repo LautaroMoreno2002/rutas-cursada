@@ -2,7 +2,7 @@
 Tablas de la base. Sirven igual en SQLite, MySQL/MariaDB y PostgreSQL, y se crean solas (ver db.py).
 
   1. Carreras y planes    carrera, materia, correlativa, itinerario
-  2. Oferta del período   actividad, comision, horario
+  2. Oferta por período   periodo, actividad, comision, horario
   3. Estudiantes          usuario, sesion, usuario_materia, ruta, resena
   4. Funcionamiento       dato, intento
 
@@ -74,10 +74,22 @@ itinerario = Table(
     **MYSQL)
 
 # ------------------------------------------------------------------ #
-# 2. Oferta del período
+# 2. Oferta por período. Se guardan todos los que se importen y uno solo es el vigente: con ese se arman las rutas
 # ------------------------------------------------------------------ #
+periodo = Table(
+    "periodo", metadata,
+    Column("id", String(6), primary_key=True),          # 2026-2: en orden alfabético van del más viejo al más nuevo
+    Column("anio", Integer, nullable=False),
+    Column("semestre", Integer, nullable=False),
+    Column("vigente", Boolean, unique=True),            # sí o vacío, nunca "no": así la base no deja que haya dos
+    Column("url_pdf", String(500)),
+    Column("sha256", String(64)),                       # del PDF, para saber si cambió
+    Column("actualizado_en", String(40)),
+    **MYSQL)
+
 actividad = Table(
     "actividad", metadata,
+    Column("periodo_id", String(6), _fk("periodo.id"), primary_key=True),
     Column("id", String(255), primary_key=True),
     Column("orden", Integer, nullable=False),
     Column("codigo", String(50), nullable=False),       # A0452
@@ -90,9 +102,12 @@ actividad = Table(
 comision = Table(
     "comision", metadata,
     Column("id", Integer, primary_key=True, autoincrement=False),
-    Column("actividad_id", String(255), _fk("actividad.id"), nullable=False, index=True),
+    Column("periodo_id", String(6), nullable=False),
+    Column("actividad_id", String(255), nullable=False),
     Column("codigo", String(100), nullable=False),      # COM-01
     Column("docentes", JSON, nullable=False),           # lista de nombres
+    ForeignKeyConstraint(["periodo_id", "actividad_id"], ["actividad.periodo_id", "actividad.id"], ondelete="CASCADE"),
+    Index("ix_comision_actividad", "periodo_id", "actividad_id"),
     **MYSQL)
 
 horario = Table(
@@ -121,6 +136,7 @@ usuario = Table(
     Column("anios_regularidad", Integer),
     Column("carreras", JSON, nullable=False),           # ids, en el orden en que las eligió
     Column("preferencias", JSON, nullable=False),
+    Column("admin", Boolean),                           # administra los períodos (ver usuarios.py)
     Column("recuperar", JSON),                          # código cifrado para cambiar la contraseña
     Column("creado_en", String(40)),
     Column("actualizado_en", String(40)),
@@ -175,7 +191,7 @@ resena = Table(
 # ------------------------------------------------------------------ #
 # 4. Funcionamiento
 # ------------------------------------------------------------------ #
-# Un solo renglón por tema: período de la oferta, estado del scraping, qué archivos ya se cargaron
+# Un solo renglón por tema: estado del scraping, qué archivos ya se cargaron
 dato = Table(
     "dato", metadata,
     Column("clave", String(50), primary_key=True),

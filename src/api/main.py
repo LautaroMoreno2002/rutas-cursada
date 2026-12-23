@@ -117,7 +117,8 @@ def estado_datos():
     return {
         "base": db.motor().dialect.name,
         "carreras": {"cantidad": len(datos.carreras())},
-        "oferta": {"actividades": len(datos.oferta()), "periodo": datos.periodo_actual()},
+        "oferta": {"actividades": len(datos.oferta()), "periodo": datos.periodo_actual(),
+                   "guardados": [p["id"] for p in datos.periodos()]},
         "usuarios": usuarios.cantidad(),
         "resenas": len(usuarios.listar_resenas()),
     }
@@ -205,11 +206,22 @@ def arbol_correlativas(carrera_id: str,
     return {"nodos": nodos, "aristas": aristas, "avance": avance(c, ok)}
 
 
+def _periodo(anio: int, semestre: int) -> dict:
+    p = next((p for p in datos.periodos() if (p["anio"], p["semestre"]) == (anio, semestre)), None)
+    if not p:
+        raise HTTPException(404, f"No están guardados los horarios del {semestre}° semestre {anio}")
+    return p
+
+
+def periodo_pedido(periodo: str | None = Query(None, pattern=r"^\d{4}-[12]$", description="Uno guardado, ej. 2026-1. "
+                                               "Por defecto, el vigente")) -> dict:
+    return _periodo(*map(int, periodo.split("-"))) if periodo else datos.periodo_actual()
+
+
 @app.get("/carreras/{carrera_id}/oferta", tags=["Oferta"], summary="Comisiones del período para las materias del plan")
-def oferta_carrera(carrera_id: str):
+def oferta_carrera(carrera_id: str, periodo: dict = Depends(periodo_pedido)):
     c = _carrera(carrera_id)
-    of = datos.oferta_de_carrera(c)
-    periodo = datos.periodo_actual()
+    of = datos.oferta_de_carrera(c, periodo["id"])
     abiertas = [m for m in c.materias.values() if m.se_inscribe(periodo["semestre"])]
     return {
         "periodo": periodo,
@@ -228,9 +240,9 @@ def oferta_carrera(carrera_id: str):
 # ------------------------------------------------------------------ #
 @app.get("/oferta", tags=["Oferta"], summary="Oferta completa del período")
 def listar_oferta(q: str | None = Query(None, description="Filtra por nombre de actividad"),
-                  dia: int | None = Query(None, ge=1, le=7), aula: str | None = None):
+                  dia: int | None = Query(None, ge=1, le=7), aula: str | None = None, periodo: dict = Depends(periodo_pedido)):
     res = []
-    for a in datos.oferta().values():
+    for a in datos.oferta(periodo["id"]).values():
         if q and clave(q) not in clave(a.nombre):
             continue
         comisiones = a.comisiones
@@ -250,27 +262,37 @@ class PeriodoIn(BaseModel):
     semestre: int = Field(ge=1, le=2)
 
 
-@app.get("/oferta/periodo", tags=["Oferta"], summary="Año y semestre de la oferta cargada")
+@app.get("/oferta/periodo", tags=["Oferta"], summary="El período vigente: con sus horarios se arman todas las rutas")
 def ver_periodo():
     return datos.periodo_actual()
 
 
-def requiere_admin(x_admin_token: str | None = Header(None, description="Valor de ADMIN_TOKEN del .env")):
-    """Protege lo que cambia los datos de todos: el período de la oferta y el scraping."""
+@app.get("/oferta/periodos", tags=["Oferta"], summary="Los períodos con horarios guardados, del más nuevo al más viejo")
+def listar_periodos():
+    return datos.periodos()
+
+
+def requiere_admin(x_admin_token: str | None = Header(None, description="ADMIN_TOKEN del .env, para usar la API sin una cuenta"),
+                   credencial=Depends(sesion.bearer)):
+    """Protege lo que cambia los datos de todos: el período vigente y el scraping. Pasa la cuenta que administra
+    (ver usuarios.py) o quien tenga ADMIN_TOKEN."""
+    if x_admin_token is None:
+        if not sesion.usuario_actual(credencial)["admin"]:
+            raise HTTPException(403, "Solo lo puede hacer quien administra la web")
+        return
     esperado = config.admin_token()
     if not esperado:
         raise HTTPException(503, "Deshabilitado: definí ADMIN_TOKEN en el .env para usarlo")
-    if not x_admin_token or not secrets.compare_digest(x_admin_token.encode(), esperado.encode()):
-        raise HTTPException(401, "Falta el header X-Admin-Token o es incorrecto")
+    if not secrets.compare_digest(x_admin_token.encode(), esperado.encode()):
+        raise HTTPException(401, "El header X-Admin-Token es incorrecto")
 
 
 @app.put("/oferta/periodo", tags=["Oferta"], dependencies=[Depends(requiere_admin)],
-         summary="Indicar a qué año y semestre corresponde la oferta (requiere X-Admin-Token)")
-def fijar_periodo(p: PeriodoIn):
+         summary="Elegir cuál de los guardados es el vigente (solo quien administra)")
+def elegir_vigente(p: PeriodoIn):
     with datos.cambiar() as con:
-        actual = {**datos.leer_dato("periodo", {}, con), **p.model_dump()}
-        datos.guardar_periodo(con, actual)
-    return actual
+        datos.poner_vigente(con, _periodo(p.anio, p.semestre)["id"])
+    return datos.periodo_actual()
 
 
 @app.get("/aulas", tags=["Reseñas"], summary="Aulas usadas en la oferta con su puntaje promedio")
@@ -719,7 +741,7 @@ class PedidoScrapingCarreras(BaseModel):
 
 
 class PedidoScrapingPeriodo(BaseModel):
-    url_pdf: str | None = Field(None, description="PDF de la oferta; si falta se busca en URL_PERIODO")
+    url_pdf: str | None = Field(None, max_length=500, description="PDF de la oferta; si falta se busca en URL_PERIODO")
     url_periodo: str | None = None
     anio: int | None = Field(None, ge=2000, le=2100)
     semestre: int | None = Field(None, ge=1, le=2)
@@ -727,7 +749,7 @@ class PedidoScrapingPeriodo(BaseModel):
 
 
 @app.post("/scraping/carreras", tags=["Scraping"], status_code=202, dependencies=[Depends(requiere_admin)],
-          summary="Ejecuta extractor-carreras.py en segundo plano (requiere X-Admin-Token)")
+          summary="Ejecuta extractor-carreras.py en segundo plano (solo quien administra)")
 def scrapear_carreras(p: PedidoScrapingCarreras | None = None):
     p = p or PedidoScrapingCarreras()
     if not scraping.lanzar("carreras", scraping.trabajo_carreras, p.filtro, p.url_carreras):
@@ -736,7 +758,7 @@ def scrapear_carreras(p: PedidoScrapingCarreras | None = None):
 
 
 @app.post("/scraping/periodo", tags=["Scraping"], status_code=202, dependencies=[Depends(requiere_admin)],
-          summary="Ejecuta extractor-periodo.py y leer-periodo.py en segundo plano (requiere X-Admin-Token)")
+          summary="Guarda los horarios de un período: extractor-periodo.py y leer-periodo.py en segundo plano (solo quien administra)")
 def scrapear_periodo(p: PedidoScrapingPeriodo | None = None):
     p = p or PedidoScrapingPeriodo()
     if not scraping.lanzar("periodo", scraping.trabajo_periodo, p.url_pdf, p.url_periodo, p.anio, p.semestre, p.forzar):
@@ -744,11 +766,11 @@ def scrapear_periodo(p: PedidoScrapingPeriodo | None = None):
     return {"mensaje": "Scraping del período iniciado", "estado": "/scraping/estado"}
 
 
-@app.get("/scraping/estado", tags=["Scraping"], summary="Estado de los últimos scrapings (con X-Admin-Token, también la salida)")
-def estado_scraping(x_admin_token: str | None = Header(None)):
+@app.get("/scraping/estado", tags=["Scraping"], summary="Estado de los últimos scrapings (para quien administra, también la salida)")
+def estado_scraping(x_admin_token: str | None = Header(None), credencial=Depends(sesion.bearer)):
     est = scraping.estado()
     try:
-        requiere_admin(x_admin_token)
+        requiere_admin(x_admin_token, credencial)
     except HTTPException:
         for e in est.values():      # la salida puede mostrar carpetas del servidor
             e.pop("log", None)

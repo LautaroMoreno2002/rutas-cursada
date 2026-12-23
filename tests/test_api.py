@@ -167,13 +167,11 @@ def test_anuales_solo_en_el_primer_semestre(cliente, aprobadas_lautaro):
     assert next(n for n in g["nodos"] if n["id"] == TESINA)["estado"] == "bloqueada"
 
 
-def test_anuales_con_oferta_de_primer_semestre(cliente, admin):
-    cliente.put("/oferta/periodo", headers=admin, json={"anio": 2027, "semestre": 1})
-    try:
-        of = cliente.get(f"{C}/oferta").json()
-        assert of["solo_primer_semestre"] == [] and TESINA in [m["id"] for m in of["materias"]]
-    finally:
-        cliente.put("/oferta/periodo", headers=admin, json={"anio": 2026, "semestre": 2})
+def test_anuales_con_oferta_de_primer_semestre(cliente, otros_periodos):
+    otros_periodos(2027, 1)
+    of = cliente.get(f"{C}/oferta").json()
+    assert of["periodo"]["id"] == "2027-1"
+    assert of["solo_primer_semestre"] == [] and TESINA in [m["id"] for m in of["materias"]]
 
 
 def test_excel(cliente, aprobadas_lautaro):

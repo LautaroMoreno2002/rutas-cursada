@@ -37,7 +37,7 @@ WEB_DIR = RAIZ / "maqueta"
 
 SCRAPPER_DIR = SRC / "scrapper"
 
-# Token para los endpoints de administración (scraping). Si no está definido, esos
-# endpoints responden 503: así nunca quedan abiertos por olvido.
+# Para usar los endpoints de administración sin una cuenta (header X-Admin-Token).
+# Si no está definido, ese camino queda cerrado.
 def admin_token() -> str:
     return os.getenv("ADMIN_TOKEN", "")

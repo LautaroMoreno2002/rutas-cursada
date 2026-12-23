@@ -323,8 +323,8 @@ const vistaObjetivo = (o) => !o ? "" : o.viable
       <p>Abajo están los mejores caminos con lo que elegiste.</p></div></div>`;
 
 const notaEstimados = (res, p) => p.semestres.some((s) => s.fuente_oferta !== "real")
-  ? `<div class="nota alerta"><span>ℹ</span><span>Solo está publicada la oferta del ${res.periodo_oferta.semestre}° semestre ${res.periodo_oferta.anio}.
-      Para los semestres siguientes se usa como estimación; las materias que no figuran se ubican "a confirmar".</span></div>` : "";
+  ? `<div class="nota alerta"><span>ℹ</span><span>Todos los horarios son los del período vigente, ${nombrePeriodo(res.periodo_oferta)}.
+      En los otros semestres son una estimación; las materias que no figuran se ubican "a confirmar".</span></div>` : "";
 const lineaTiempo = (p) => `
     <div class="linea-tiempo">${p.semestres.map((s, i) => `
       <button class="hito" data-ir="${i}"><b>${s.semestre}° ${s.anio}</b>${s.materias.length} materia${s.materias.length === 1 ? "" : "s"}</button>`).join("")}
@@ -457,7 +457,7 @@ Vistas.cambiarMateria = (materia, actual, semestres, comisiones) => `
       ${actual && s.anio === actual.anio && s.semestre === actual.semestre ? "selected" : ""}>${s.semestre}° semestre ${s.anio}</option>`).join("")}</select></label>
     ${comisiones.length ? `<label class="campo"><span>Comisión</span><select name="comision"><option value="">La que mejor entre</option>
       ${[...new Set(comisiones.map((c) => c.clave))].map((c) => `<option ${c === actual?.comision ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>`
-      : `<p class="tenue parrafo">No figura en la última oferta: el horario queda a confirmar.</p>`}
+      : `<p class="tenue parrafo">No figura en la oferta vigente: el horario queda a confirmar.</p>`}
     <p class="tenue parrafo">${materia.regimen === "Anual" ? "Es anual: empieza en un 1° semestre. " : ""}Si otra materia queda superpuesta o sin su correlativa, la reubicamos y te avisamos.</p>
     ${botonesDialogo("Cambiar")}`;
 
@@ -471,19 +471,23 @@ Vistas.loProximo = (id, res) => {
 };
 
 /* ============================================================ oferta */
-Vistas.oferta = (carreras, id, of) => `
-  <div class="cabecera"><div><h1>Oferta del ${of.periodo.semestre}° semestre ${of.periodo.anio}</h1>
+Vistas.oferta = (carreras, id, of, periodos) => `
+  <div class="cabecera"><div><h1>Oferta del ${nombrePeriodo(of.periodo)}</h1>
     <p class="suave">Comisiones, días y horarios de las materias del plan.
       ${of.periodo.url_pdf ? `<a href="${esc(of.periodo.url_pdf)}" target="_blank" rel="noopener">PDF oficial ↗</a>` : ""}</p></div></div>
+  ${of.periodo.id && !of.periodo.vigente ? `<div class="nota info"><span>ℹ</span><span>Es para consultar: las rutas se arman con el período vigente,
+    ${nombrePeriodo(periodos.find((p) => p.vigente))}.</span></div>` : ""}
   <div class="filtros">
     ${selectorCarrera(carreras, id)}
+    ${periodos.length > 1 ? `<label class="campo"><span>Período</span><select id="of-periodo">${periodos.map((p) =>
+      `<option value="${p.vigente ? "" : p.id}" ${p.id === of.periodo.id ? "selected" : ""}>${nombrePeriodo(p)}${p.vigente ? " (vigente)" : ""}</option>`).join("")}</select></label>` : ""}
     <label class="campo"><span>Materia</span><input type="search" id="of-q" placeholder="Filtrar…"></label>
     <label class="campo"><span>Día</span><select id="of-dia"><option value="">Todos</option>
       ${["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"].map((d, i) => `<option value="${i + 1}">${d}</option>`).join("")}</select></label>
     <label class="campo"><span>Turno</span><select id="of-turno"><option value="">Todos</option>
       <option value="manana">Mañana</option><option value="tarde">Tarde</option><option value="noche">Noche</option></select></label>
   </div>
-  ${of.sin_oferta.length ? `<div class="nota info"><span>ℹ</span><span>Sin comisiones este semestre: ${of.sin_oferta.map((m) => esc(m.nombre)).join(", ")}.</span></div>` : ""}
+  ${of.sin_oferta.length ? `<div class="nota info"><span>ℹ</span><span>Sin comisiones en ese semestre: ${of.sin_oferta.map((m) => esc(m.nombre)).join(", ")}.</span></div>` : ""}
   ${of.solo_primer_semestre.length ? `<div class="nota alerta"><span>ℹ</span><span>Anuales, se inscriben solo en el 1° semestre: ${of.solo_primer_semestre.map((m) =>
     esc(m.nombre) + (m.comisiones.length ? ` (${m.comisiones[0].clases.map((c) => `${c.dia_nombre.toLowerCase()} ${c.inicio} a ${c.fin}`).join(", ")})` : "")).join(", ")}.</span></div>` : ""}
   <div class="tabla-env"><table class="tabla apilable"><thead><tr><th>Materia</th><th class="num">Comisiones</th><th>Horarios</th></tr></thead>

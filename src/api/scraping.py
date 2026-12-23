@@ -73,12 +73,17 @@ def _guardar_estado(tipo: str, **campos):
 
 
 def estado() -> dict:
+    with _lock:
+        vivos = {tipo for tipo, hilo in _en_curso.items() if hilo.is_alive()}
     est = {tipo: e for tipo in ("carreras", "periodo") if (e := datos.leer_dato(f"scraping:{tipo}"))}
     for tipo, hilo in list(_en_curso.items()):
         if hilo.is_alive() and tipo in est:
             buf = _stdout.buffers.get(hilo.ident)
             if buf:
                 est[tipo]["log"] = buf.getvalue()[-6000:]
+    for tipo, e in est.items():
+        if e["estado"] == "en_curso" and tipo not in vivos:
+            e.update(estado="error", mensaje="Se cortó porque el servidor se reinició. Probá de nuevo")
     return est
 
 
@@ -95,17 +100,17 @@ def lanzar(tipo: str, funcion, *args) -> bool:
         def correr():
             buf = io.StringIO()
             _stdout.buffers[threading.get_ident()] = buf
-            _guardar_estado(tipo, estado="en_curso", inicio=_ahora(), fin=None, mensaje=None, log="")
             try:
                 mensaje = funcion(*args)
                 _guardar_estado(tipo, estado="ok", fin=_ahora(), mensaje=mensaje, log=buf.getvalue()[-6000:])
             except BaseException as e:  # incluye sys.exit() de los scripts
-                detalle = f"{type(e).__name__}: {e}"
+                detalle = str(e) if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"
                 _guardar_estado(tipo, estado="error", fin=_ahora(), mensaje=detalle,
                                 log=(buf.getvalue() + "\n" + traceback.format_exc())[-6000:])
             finally:
                 _stdout.buffers.pop(threading.get_ident(), None)
 
+        _guardar_estado(tipo, estado="en_curso", inicio=_ahora(), fin=None, mensaje=None, log="")
         hilo = threading.Thread(target=correr, name=f"scraping-{tipo}", daemon=True)
         _en_curso[tipo] = hilo
         hilo.start()
@@ -194,6 +199,7 @@ def _sha256(ruta) -> str:
 # Si la oferta nueva trae menos de esta fracción de actividades que la anterior, se
 # considera sospechosa (PDF incompleto o mal leído) y no se reemplaza, salvo forzar=True.
 MINIMO_RELATIVO = 0.5
+PAGINA_UNGS = "https://www.ungs.edu.ar/estudiar-en-la-ungs/inscripciones/oferta-academica-mesas-de-examen"
 
 
 def trabajo_periodo(url_pdf: str | None = None, url_periodo: str | None = None,
@@ -213,19 +219,23 @@ def _procesar_periodo(carpeta: Path, url_pdf, url_periodo, anio, semestre, forza
     lector.PERIODO_CON_MATERIAS_FILENAME = str(temporal)
 
     if not url_pdf:
-        pagina = url_periodo or ext.URL_PERIODO
-        if not pagina:
-            raise ValueError("Falta URL_PERIODO en el .env (o pasá url_pdf en el pedido)")
+        pagina = url_periodo or ext.URL_PERIODO or PAGINA_UNGS
         url_pdf = ext.extraer_periodo(pagina) or buscar_pdf_semestral(pagina)
         if not url_pdf:
-            raise ValueError("No se encontró el PDF de la oferta en la página. Pasalo con url_pdf.")
+            raise ValueError("No se encontró el PDF de la oferta en la página de la UNGS: indicá su dirección (url_pdf)")
+    a, s = inferir_periodo(url_pdf)
+    anio, semestre = anio or a, semestre or s
+    if not anio or not semestre:
+        raise ValueError("El nombre del PDF no dice de qué período es: indicá el año y el semestre")
     print(f"📄 Usando {url_pdf}")
     ext.descargar_pdf(url_pdf, str(pdf))
     if not pdf.exists() or pdf.stat().st_size == 0:
         raise ValueError(f"No se pudo descargar el PDF: {url_pdf}")
 
-    huella, anteriores = _sha256(pdf), len(datos.oferta())
-    if not forzar and anteriores and huella == datos.periodo_actual().get("sha256"):
+    # se compara con lo que ya había de ese período; si es nuevo, con el vigente
+    guardado = next((p for p in datos.periodos() if p["id"] == datos.id_periodo(anio, semestre)), {})
+    huella, anteriores = _sha256(pdf), len(datos.oferta(guardado.get("id")))
+    if not forzar and anteriores and huella == guardado.get("sha256"):
         return "El PDF no cambió desde la última vez: no se reprocesó (usá forzar=true para hacerlo igual)"
 
     ext.convertir_pdf_a_xlsx(str(pdf))
@@ -237,10 +247,9 @@ def _procesar_periodo(carpeta: Path, url_pdf, url_periodo, anio, semestre, forza
         raise ValueError(f"La oferta nueva tiene {len(nuevas)} actividades contra {anteriores} de la "
                          "anterior: parece incompleta y no se reemplazó (usá forzar=true si es correcta)")
 
-    a, s = inferir_periodo(url_pdf)
-    meta = {"anio": anio or a or None, "semestre": semestre or s or None, "url_pdf": url_pdf,
-            "sha256": huella, "actualizado_en": _ahora()}
     with datos.cambiar() as con:
-        n = datos.guardar_oferta(con, nuevas)
-        datos.guardar_periodo(con, meta)
-    return f"{n} actividades guardadas (período {meta['anio']}-{meta['semestre']})"
+        n = datos.guardar_oferta(con, nuevas, {"anio": anio, "semestre": semestre, "url_pdf": url_pdf, "sha256": huella,
+                                               "actualizado_en": _ahora()})
+    vigente = datos.periodo_actual()
+    return (f"{n} actividades guardadas del {semestre}° semestre {anio}. "
+            f"El período vigente es el {vigente['semestre']}° semestre {vigente['anio']}.")

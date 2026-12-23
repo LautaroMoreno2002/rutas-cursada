@@ -30,9 +30,10 @@ if __name__ == "__main__":      # python src/db/db.py
 
 from sqlalchemy import Engine, create_engine, event, func, insert, inspect, select
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import DatabaseError
+from sqlalchemy.exc import DatabaseError, NoSuchTableError
 
 from api import config
+from db import migrar
 from db.tablas import metadata
 
 DRIVERS = {"mysql": "mysql+pymysql", "mariadb": "mysql+pymysql", "postgres": "postgresql+psycopg", "postgresql": "postgresql+psycopg"}
@@ -53,7 +54,7 @@ def url_base():
 
 
 def conectar(url) -> Engine:
-    """Conecta y crea las tablas que falten."""
+    """Conecta y deja las tablas al día."""
     url = make_url(url)
     tipo = url.get_backend_name()
     if tipo == "sqlite":
@@ -78,9 +79,10 @@ def conectar(url) -> Engine:
         motor.connect().close()         # si no se puede conectar, el error es este
     for quedan in range(9, -1, -1):
         try:
+            migrar.actualizar(motor)
             metadata.create_all(motor)
             break
-        except DatabaseError:           # otro proceso las está creando a la vez: enseguida van a estar
+        except (DatabaseError, NoSuchTableError):      # otro proceso las está creando a la vez: enseguida van a estar
             if not quedan:
                 raise
             time.sleep(0.3)

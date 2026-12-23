@@ -26,7 +26,7 @@ MINUTOS_CODIGO = 15
 CODIGOS_POR_DIA = 5          # por cuenta
 MAX_INTENTOS, MINUTOS_ESPERA = 10, 15
 LETRAS_CODIGO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # sin las que se confunden: 0 y O, 1, I y L
-_bearer = HTTPBearer(auto_error=False, description="Token que devuelven /auth/registro y /auth/login")
+bearer = HTTPBearer(auto_error=False, description="Token que devuelven /auth/registro y /auth/login")
 
 
 _a_la_vez = threading.Semaphore(4)       # cada cálculo ocupa 16 MB: que muchos juntos no llenen un servidor chico
@@ -115,7 +115,7 @@ def _separar(cred: HTTPAuthorizationCredentials | None) -> tuple[str, str]:
     return uid, _hash(secreto)
 
 
-def usuario_actual(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> dict:
+def usuario_actual(cred: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
     """Dependencia de FastAPI: el usuario de la sesión, o 401."""
     uid, huella = _separar(cred)
     u = usuarios.obtener(uid)
@@ -124,7 +124,7 @@ def usuario_actual(cred: HTTPAuthorizationCredentials | None = Depends(_bearer))
     return u
 
 
-def cerrar(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> None:
+def cerrar(cred: HTTPAuthorizationCredentials | None = Depends(bearer)) -> None:
     uid, huella = _separar(cred)
     if usuarios.obtener(uid):
         usuarios.modificar(uid, lambda u: u.get("sesiones", {}).pop(huella, None))

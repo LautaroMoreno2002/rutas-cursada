@@ -162,6 +162,34 @@ def test_periodo_vacio_o_incompleto_no_pisa_la_oferta(cliente, red_falsa):
     assert esperar(cliente, "periodo")["estado"] == "ok"
 
 
+def test_importar_un_periodo_anterior_no_cambia_el_vigente(cliente, red_falsa, otros_periodos):
+    antes = cliente.get("/oferta/periodo").json()
+    anterior = PDF_URL.replace("Academica-2-2026", "Academica-1-2026")
+    cliente.post("/scraping/periodo", headers=H, json={"url_pdf": anterior})
+    e = esperar(cliente, "periodo")
+    assert e["estado"] == "ok" and "del 1° semestre 2026" in e["mensaje"] and "vigente es el 2° semestre 2026" in e["mensaje"]
+    assert cliente.get("/oferta/periodo").json() == antes
+    assert [(p["id"], p["vigente"]) for p in cliente.get("/oferta/periodos").json()] == [("2026-2", True), ("2026-1", False)]
+    assert cliente.get("/oferta", params={"periodo": "2026-1"}).json()
+
+
+def test_pdf_sin_el_periodo_en_el_nombre(cliente, red_falsa, otros_periodos):
+    otra = PDF_URL.replace("Academica-2-2026", "de-cursos")
+    cliente.post("/scraping/periodo", headers=H, json={"url_pdf": otra})
+    e = esperar(cliente, "periodo")
+    assert e["estado"] == "error" and "indicá el año y el semestre" in e["mensaje"]
+    cliente.post("/scraping/periodo", headers=H, json={"url_pdf": otra, "anio": 2025, "semestre": 2})
+    assert esperar(cliente, "periodo")["estado"] == "ok"
+    assert "2025-2" in [p["id"] for p in cliente.get("/oferta/periodos").json()]
+
+
+def test_importacion_cortada_por_un_reinicio(cliente, red_falsa):
+    from api import scraping
+    scraping._guardar_estado("periodo", estado="en_curso", mensaje=None)
+    e = cliente.get("/scraping/estado").json()["periodo"]
+    assert e["estado"] == "error" and "reinició" in e["mensaje"]
+
+
 def test_periodo_sin_pdf_informa_error(cliente, red_falsa):
     cliente.post("/scraping/periodo", headers=H, json={"url_periodo": "https://www.ungs.edu.ar/oferta"})
     e = esperar(cliente, "periodo")
@@ -192,9 +220,9 @@ def test_un_json_nuevo_se_carga_y_el_mismo_no_pisa_la_base(cliente, admin):
     completa = len(cliente.get("/oferta").json())
     assert completa > 3
     with datos.cambiar() as con:
-        datos.guardar_oferta(con, json.loads(original)[:5])
+        datos.guardar_oferta(con, json.loads(original)[:5], {"anio": 2026, "semestre": 2})
     datos._vistos.clear()           # como si se reiniciara
     datos.preparar()
     assert len(cliente.get("/oferta").json()) < completa
     with datos.cambiar() as con:
-        datos.guardar_oferta(con, json.loads(original))
+        datos.guardar_oferta(con, json.loads(original), {"anio": 2026, "semestre": 2})

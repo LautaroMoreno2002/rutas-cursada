@@ -86,15 +86,22 @@ const Datos = (() => {
     borrarRuta: (id, ruta) => pedir(rutas(id, ruta), undefined, "DELETE"),
     excelDeRuta: async (id, ruta) => (await pedir(`${rutas(id, ruta)}/excel`)).blob(),
     // ---- carreras y oferta
-    periodo: () => json("/oferta/periodo"),
+    periodo: () => json("/oferta/periodo"),        // el vigente
+    periodos: () => json("/oferta/periodos"),      // todos los guardados
     carreras: async () => (await json("/carreras")).map((c) => ({
       ...c, tipo: tipoDeCarrera(c.nombre), plan_cargado: c.cantidad_materias > 0 })),
     carrera: (id) => json(de(id)),
     correlativas: (id) => json(`${de(id)}/correlativas`),
-    oferta: (id) => json(`${de(id)}/oferta`),
+    /** `periodo`: uno guardado, ej. "2026-1". Sin él, el vigente. */
+    oferta: (id, periodo) => json(`${de(id)}/oferta${periodo ? `?periodo=${encodeURIComponent(periodo)}` : ""}`),
     aulas: () => json("/aulas"),
     /** pedido: { aprobadas: [ids], preferencias: {...} } */
     planificar: (id, pedido) => json(`${de(id)}/planificar`, pedido),
     excel: async (id, pedido) => (await pedir(`${de(id)}/planificar/excel`, pedido)).blob(),
+    // ---- solo quien administra
+    elegirVigente: ({ anio, semestre }) => json("/oferta/periodo", { anio, semestre }, "PUT"),
+    /** pedido: { url_pdf, anio, semestre, forzar }, todos opcionales. Sigue en segundo plano: ver `importacion` */
+    importarPeriodo: (pedido) => json("/scraping/periodo", pedido),
+    importacion: async () => (await json("/scraping/estado")).periodo,
   };
 })();

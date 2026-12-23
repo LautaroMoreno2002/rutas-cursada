@@ -75,8 +75,10 @@ def _unir(franjas) -> list[tuple[str, str]]:
 
 
 class Preferencias(BaseModel):
-    inicio_anio: int | None = Field(None, ge=2000, le=2100, description="Por defecto, el semestre de la oferta cargada")
+    inicio_anio: int | None = Field(None, ge=2000, le=2100, description="Por defecto, el período vigente")
     inicio_semestre: int | None = Field(None, ge=1, le=2)
+    desde_antes: bool = Field(False, description="El inicio es anterior al período vigente a propósito: una ruta guardada "
+                                                 "conserva esos semestres en vez de darlos por pasados")
     max_materias: int = Field(3, ge=1, le=8, description="Materias por semestre")
     max_horas_semanales: float | None = Field(None, ge=1, le=60)
     trabaja: bool = Field(False, description="Si no se eligen turnos, solo noche (y sábados)")
@@ -190,7 +192,7 @@ class Planificador:
         self.desbloquea = {mid: len(self._descendientes(mid)) for mid in self.m}
         if prefs.inicio_anio and prefs.inicio_semestre:
             self.inicio = (prefs.inicio_anio, prefs.inicio_semestre)
-        else:  # por defecto se empieza en el semestre de la oferta publicada
+        else:  # por defecto se empieza en el período vigente
             self.inicio = self.periodo
 
     def con(self, **cambios) -> Planificador:
@@ -486,11 +488,11 @@ def planificar(carrera: Carrera, aprobadas: set[str], prefs: Preferencias) -> di
 def seguir(carrera: Carrera, aprobadas: set[str], prefs: Preferencias, fijas: list[Fija], completar: bool = False) -> dict:
     """Una ruta guardada, puesta al día: respeta la ubicación de cada materia mientras se pueda, reubica las que
     no y explica por qué. Con `completar`, además ubica las que la ruta no tiene. Los semestres que ya pasaron
-    quedan afuera."""
+    quedan afuera, salvo que se haya armado desde antes a propósito."""
     per = periodo_actual()
     actual = (int(per["anio"]), int(per["semestre"]))
     pedido = (prefs.inicio_anio, prefs.inicio_semestre) if prefs.inicio_anio and prefs.inicio_semestre else actual
-    inicio = max(pedido, actual)
+    inicio = pedido if prefs.desde_antes else max(pedido, actual)
     p = Planificador(carrera, aprobadas, prefs.model_copy(update={"inicio_anio": inicio[0], "inicio_semestre": inicio[1]}),
                      fijas, completar)
     plan = p.planificar("camino_critico")

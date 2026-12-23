@@ -46,6 +46,27 @@ def admin(monkeypatch):
     return {"X-Admin-Token": "token-de-prueba"}
 
 
+@pytest.fixture
+def otros_periodos(cliente):
+    """guardar(anio, semestre, crudas=None): guarda la oferta de otro período, por defecto la misma. Al final se borran."""
+    import json
+
+    from sqlalchemy import delete
+
+    from api import datos
+    from db import tablas as t
+
+    def guardar(anio, semestre, crudas=None):
+        with datos.cambiar() as con:
+            datos.guardar_oferta(con, crudas or json.loads((DATOS / "periodo_con_materias.json").read_text(encoding="utf-8")),
+                                 {"anio": anio, "semestre": semestre})
+
+    yield guardar
+    with datos.cambiar() as con:
+        con.execute(delete(t.periodo).where(t.periodo.c.id != "2026-2"))
+        assert datos.poner_vigente(con, "2026-2")
+
+
 PENDIENTES_LAUTARO = [
     "Proyecto Profesional II", "Bases de Datos II", "Informática y Sociedad", "Ingeniería de Software II",
     "Probabilidad y Estadística", "Sistemas Operativos y Redes II", "Práctica Profesional Supervisada",
