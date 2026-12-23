@@ -46,13 +46,47 @@ const conBoton = (accion) => async (e) => {
 };
 
 /** Muestra un formulario en el <dialog>. Se cierra cuando `guardar` termina bien; si falla, el motivo queda a la vista. */
-function abrirDialogo(html, guardar) {
+function abrirDialogo(html, guardar = () => {}) {
   const dlg = $("#dlg");
   dlg.innerHTML = html;
-  $("[data-cancelar]", dlg).addEventListener("click", () => dlg.close());
+  $("[data-cancelar]", dlg)?.addEventListener("click", () => dlg.close());
   alEnviar($("form", dlg), async (f) => { await guardar(f); dlg.close(); });
-  dlg.showModal();
+  if (!dlg.open) dlg.showModal();
   return $("form", dlg);
+}
+
+/** Solo quien administra. `listo(aviso)` se llama después de cada cambio. */
+function administrarUsuario(u, listo) {
+  const form = abrirDialogo(Vistas.administrarUsuario(u), async (f) => {
+    await Datos.cambiarUsuario(u.id, { nombre: f.nombre.value, email: f.email.value });
+    await listo("Cuenta guardada");
+  });
+  const acciones = {
+    async blanquear() {
+      if (!confirm(`¿Blanquear la contraseña de ${u.nombre}? La que tiene deja de servir y se cierran sus sesiones.`)) return;
+      const clave = await Datos.blanquearClave(u.id);
+      const campo = abrirDialogo(Vistas.claveTemporal(u, clave)).clave;
+      campo.select();
+      $("#copiar-clave").addEventListener("click", async () => {
+        campo.select();
+        try { await navigator.clipboard.writeText(clave); toast("Copiada"); } catch (_) { toast("Está seleccionada: copiala con Ctrl + C"); }
+      });
+      await listo();
+    },
+    async activar() {
+      if (!u.desactivado && !confirm(`¿Desactivar la cuenta de ${u.nombre}? Se cierran sus sesiones y no puede ingresar hasta que la actives.`)) return;
+      await Datos.cambiarUsuario(u.id, { desactivado: !u.desactivado });
+      $("#dlg").close();
+      await listo(u.desactivado ? "Cuenta activada" : "Cuenta desactivada");
+    },
+    async borrar() {
+      if (!confirm(`¿Borrar la cuenta de ${u.nombre} (${u.email}) con todos sus datos? No se puede deshacer.`)) return;
+      await Datos.borrarUsuario(u.id);
+      $("#dlg").close();
+      await listo("Cuenta borrada");
+    },
+  };
+  $$("[data-accion]", form).forEach((b) => b.addEventListener("click", conBoton(acciones[b.dataset.accion])));
 }
 
 /* ------------------------------------------------------------ materias cursadas */
@@ -572,6 +606,25 @@ const rutas = {
         });
       } };
     }
+    if (seccion === "usuarios" && Estado.usuario.admin) {
+      let [usuarios, carreras] = await Promise.all([Datos.usuarios(), listaCarreras()]);
+      carreras = Object.fromEntries(carreras.map((c) => [c.id, c.nombre]));
+      return { html: Vistas.configuracion(seccion, Vistas.configUsuarios(usuarios, carreras)), seccion: "configuracion", montar() {
+        const tabla = $("#tabla-usuarios"), filtro = $("#filtro-usuarios");
+        montarFiltro(filtro, tabla);
+        const repintar = async (aviso) => {
+          usuarios = await Datos.usuarios();
+          tabla.innerHTML = Vistas.filasUsuarios(usuarios, carreras);
+          if (tabla.isConnected) $("#resumen-usuarios").innerHTML = Vistas.resumenUsuarios(usuarios);
+          filtro.dispatchEvent(new Event("input"));
+          if (aviso) toast(aviso);
+        };
+        tabla.addEventListener("click", (e) => {
+          const u = usuarios.find((x) => x.id === e.target.closest("[data-usuario]")?.dataset.usuario);
+          if (u) administrarUsuario(u, repintar);
+        });
+      } };
+    }
     id = await carreraConPlan(id);
     const [carreras, det] = await Promise.all([carrerasDelSelector(id), detalle(id)]);
     const mias = copiaDeMaterias();
@@ -644,6 +697,15 @@ async function rutaSinSesion(ruta) {
   } };
 }
 
+const pantallaClaveNueva = () => ({ html: Vistas.claveNueva(Estado.usuario), montar() {
+  $("#salir-clave").addEventListener("click", async () => { await Datos.salir(); cerrarSesion(); });
+  alEnviar($("#form-clave-nueva"), async (f) => {
+    Estado.usuario = await Datos.cambiarClave(undefined, f.nueva.value);
+    toast("Contraseña guardada");
+    navegar();
+  });
+} });
+
 function cerrarSesion(aviso) {
   Datos.olvidarSesion();
   Edicion.abrir(null);
@@ -655,7 +717,7 @@ function cerrarSesion(aviso) {
 /** Barra superior: con sesión, la navegación y el menú del usuario. */
 function pintarUsuario() {
   const u = Estado.usuario;
-  document.body.classList.toggle("sin-sesion", !u);
+  document.body.classList.toggle("sin-sesion", !u || Boolean(u.clave_temporal));
   if (!u) return;
   $("#btn-usuario").innerHTML = avatar(u);
   $("#menu-quien").innerHTML = `${avatar(u)}<span><b>${esc(u.nombre)}</b><small>${esc(u.email)}</small></span>`;
@@ -684,7 +746,7 @@ async function navegar({ arriba = true } = {}) {
     }
     if (Estado.usuario && ["registro", "olvide"].includes(ruta)) { clearTimeout(aviso); location.hash = "#/"; return; }
     const fn = Object.hasOwn(rutas, ruta) ? rutas[ruta] : rutas.inicio;
-    vista = Estado.usuario ? await fn(...args.map(decodeURIComponent)) : await rutaSinSesion(ruta);
+    vista = !Estado.usuario ? await rutaSinSesion(ruta) : Estado.usuario.clave_temporal ? pantallaClaveNueva() : await fn(...args.map(decodeURIComponent));
   } catch (e) {
     if (e.status === 401) { clearTimeout(aviso); if (esta === vuelta) cerrarSesion("Tu sesión venció. Ingresá de nuevo."); return; }
     console.error(e);

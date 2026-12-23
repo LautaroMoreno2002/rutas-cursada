@@ -4,6 +4,7 @@
 * Al ingresar se entrega un token "<id de usuario>.<secreto>". En la base queda solo
   el hash del secreto y la fecha en que vence.
 * Con muchas contraseñas equivocadas seguidas, esa cuenta tiene que esperar unos minutos.
+* Quien administra puede dar una contraseña temporal: con esa se ingresa, pero solo para elegir otra.
 """
 from __future__ import annotations
 
@@ -81,9 +82,15 @@ def abrir(uid: str) -> str:
     def aplicar(u):
         vigentes = {k: v for k, v in u.get("sesiones", {}).items() if v > ahora.isoformat()}
         u["sesiones"] = {**vigentes, _hash(secreto): (ahora + timedelta(days=DIAS_SESION)).isoformat()}
+        u["ultimo_ingreso"] = ahora.isoformat(timespec="seconds")
 
     usuarios.modificar(uid, aplicar)
     return f"{uid}.{secreto}"
+
+
+def clave_al_azar() -> str:
+    """Fácil de dictar o copiar: k7mp-4xhd-9wqt."""
+    return "-".join("".join(secrets.choice(LETRAS_CODIGO) for _ in range(4)) for _ in range(3)).lower()
 
 
 def nuevo_codigo(uid: str) -> str | None:
@@ -115,12 +122,19 @@ def _separar(cred: HTTPAuthorizationCredentials | None) -> tuple[str, str]:
     return uid, _hash(secreto)
 
 
-def usuario_actual(cred: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
-    """Dependencia de FastAPI: el usuario de la sesión, o 401."""
+def usuario_de_sesion(cred: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict:
+    """Dependencia de FastAPI: el usuario de la sesión, o 401. Con una contraseña temporal solo se llega hasta acá."""
     uid, huella = _separar(cred)
     u = usuarios.obtener(uid)
-    if not u or u.get("sesiones", {}).get(huella, "") <= datetime.now(timezone.utc).isoformat():
+    if not u or u["desactivado"] or u.get("sesiones", {}).get(huella, "") <= datetime.now(timezone.utc).isoformat():
         raise HTTPException(401, "Ingresá con tu cuenta para continuar")
+    return u
+
+
+def usuario_actual(u: dict = Depends(usuario_de_sesion)) -> dict:
+    """La que usa casi todo: además, ya eligió su contraseña."""
+    if u["clave_temporal"]:
+        raise HTTPException(403, "Primero elegí tu contraseña nueva")
     return u
 
 

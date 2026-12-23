@@ -143,22 +143,34 @@ Va en `.env` (PC y VPS) o en el panel del hosting. Ninguna es obligatoria en una
 |---|---|
 | `DATABASE_URL` | Qué base usar |
 | `SMTP_HOST`, `SMTP_PUERTO`, `SMTP_USUARIO`, `SMTP_CLAVE`, `SMTP_REMITENTE` | Mandar el código de "Olvidé mi contraseña" (ver "Emails"). Sin esto, el código queda en el registro del servidor |
-| `ADMIN_TOKEN` | Clave para importar horarios y carreras con la API, sin una cuenta. En la web no hace falta |
+| `ADMIN_TOKEN` | Clave para administrar con la API, sin una cuenta. En la web no hace falta |
 | `CORS_ORIGENES` | Solo si la web se publica en otra dirección que la API |
 
-## Actualizar la oferta cada semestre
+## Administrar la web
 
-Se hace en la web, con la única cuenta que administra. Se prepara una sola vez, desde `~/rutas-cursada` y con la cuenta ya creada:
+Una sola cuenta administra. Se crea en la web como cualquier otra y después se indica una vez, desde `~/rutas-cursada`:
 
 ```bash
 .venv/bin/python src/api/usuarios.py admin tu@email.com
 ```
 
+En **Configuración** le aparecen **Períodos** (ver la sección siguiente) y **Usuarios**. En cada usuario, **Administrar** permite:
+
+- **Blanquear** la contraseña: muestra una temporal para pasarle. Al ingresar, tiene que elegir otra. Sirve aunque no haya emails configurados.
+- **Desactivar**: se cierran sus sesiones y no puede ingresar, pero conserva sus datos. **Activar** lo revierte.
+- Corregir su nombre o email, o **borrar** la cuenta con todo lo suyo.
+
+Si te olvidás tu propia contraseña, se recupera como cualquiera, con "Olvidé mi contraseña".
+
+## Actualizar la oferta cada semestre
+
+Se hace en la web, con la cuenta que administra. Una sola vez, desde `~/rutas-cursada`, hay que instalar lo que lee el PDF:
+
 ```bash
 .venv/bin/pip install -r requirements-dev.txt
 ```
 
-El segundo instala lo que lee el PDF. Importar usa unos 400 MB de memoria: si el servidor tiene 1 GB o menos, conviene agregarle swap.
+Importar usa unos 400 MB de memoria: si el servidor tiene 1 GB o menos, conviene agregarle swap.
 
 Después, en **Configuración > Períodos**, pegar la dirección del PDF de la oferta académica e **Importar**. El que es más nuevo pasa a
 ser el vigente y los anteriores quedan guardados. Ahí mismo se elige otro como vigente.

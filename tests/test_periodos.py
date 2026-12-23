@@ -172,6 +172,7 @@ def test_una_base_anterior_conserva_todo(tmp_path, meta):
             assert con.execute(select(t.comision.c.docentes, t.horario.c.inicio).join(t.horario).order_by(t.comision.c.id)).all() == [
                 (["Pérez"], "18:00"), ([], "08:00")]
             assert set(con.execute(select(t.dato.c.clave)).scalars()) == {"otro", *(a["clave"] for a in archivos)}
-            assert con.execute(select(t.usuario.c.nombre, t.usuario.c.admin)).all() == [("Ana", None)]
+            assert con.execute(select(t.usuario.c.nombre, t.usuario.c.admin, t.usuario.c.desactivado, t.usuario.c.ultimo_ingreso)).all() == [
+                ("Ana", None, None, None)]
         assert set(inspect(motor).get_table_names()) == set(t.metadata.tables)
         motor.dispose()

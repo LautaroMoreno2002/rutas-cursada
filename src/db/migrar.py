@@ -1,4 +1,4 @@
-"""Pone al día las bases creadas con una versión anterior. Se llama sola al conectar (ver db.py) y no pierde datos."""
+"""Crea las tablas y pone al día las de una versión anterior, sin perder datos. Se llama sola al conectar (ver db.py)."""
 from __future__ import annotations
 
 from sqlalchemy import Engine, delete, insert, inspect, select, text
@@ -6,15 +6,36 @@ from sqlalchemy import Engine, delete, insert, inspect, select, text
 from api import config
 from db import tablas as t
 
+USUARIO_NUEVAS = {"admin": "BOOLEAN", "desactivado": "BOOLEAN", "clave_temporal": "BOOLEAN", "ultimo_ingreso": "VARCHAR(40)"}
+
+# Si arrancan varios procesos a la vez, uno actualiza y los demás esperan (SQLite ya lo hace solo).
+# PostgreSQL lo suelta al terminar la transacción. MySQL no: ahí cada cambio de tablas la termina
+_NOMBRE = "LEFT(CONCAT('tablas ', DATABASE()), 64)"
+_ESPERAR = {"mysql": f"SELECT GET_LOCK({_NOMBRE}, 60)", "postgresql": "SELECT pg_advisory_xact_lock(20262)"}
+
 
 def actualizar(motor: Engine) -> None:
-    with motor.connect().execution_options(escribe=True) as con, con.begin():
-        ver = inspect(con)
-        columnas = {x: {c["name"] for c in ver.get_columns(x)} for x in ver.get_table_names()}
-        if "admin" not in columnas.get("usuario", {"admin"}):
-            con.execute(text("ALTER TABLE usuario ADD COLUMN admin BOOLEAN"))
-        if "periodo_id" not in columnas.get("actividad", {"periodo_id"}):
-            _separar_por_periodo(con, columnas)
+    base = motor.dialect.name
+    with motor.connect().execution_options(escribe=True) as con:
+        try:
+            with con.begin():
+                if base in _ESPERAR:
+                    con.execute(text(_ESPERAR[base]))
+                _al_dia(con)
+        finally:
+            if base == "mysql":
+                con.execute(text(f"SELECT RELEASE_LOCK({_NOMBRE})"))
+
+
+def _al_dia(con) -> None:
+    ver = inspect(con)
+    columnas = {x: {c["name"] for c in ver.get_columns(x)} for x in ver.get_table_names()}
+    for nombre, tipo in USUARIO_NUEVAS.items():
+        if nombre not in columnas.get("usuario", USUARIO_NUEVAS):
+            con.execute(text(f"ALTER TABLE usuario ADD COLUMN {nombre} {tipo}"))
+    if "periodo_id" not in columnas.get("actividad", {"periodo_id"}):
+        _separar_por_periodo(con, columnas)
+    t.metadata.create_all(con)
 
 
 def _separar_por_periodo(con, existen) -> None:
@@ -29,7 +50,7 @@ def _separar_por_periodo(con, existen) -> None:
     con.execute(delete(t.dato).where(t.dato.c.clave.in_(["periodo", *(a["clave"] for a in archivos)])))
     for x in reversed(tablas):
         x.drop(con)
-    t.metadata.create_all(con)
+    t.metadata.create_all(con)          # con el período
     if not filas[t.actividad]:
         return
     from api.datos import id_periodo, periodo_deducido

@@ -71,6 +71,7 @@ const Datos = (() => {
     salir: () => pedir("/auth/salir", undefined, "POST").catch(() => {}).finally(() => guardarToken(null)),
     yo: () => json("/yo"),
     cambiarCuenta: (cambios) => json("/yo", cambios, "PATCH"),
+    /** `actual` no hace falta si ingresó con una contraseña temporal */
     cambiarClave: (actual, nueva) => entrar("/yo/clave", { actual, nueva }, "PUT"),
     cambiarFoto: (foto) => json("/yo/foto", { foto }, "PUT"),
     guardarPreferencias: (p) => json("/yo/preferencias", p, "PUT"),
@@ -103,5 +104,11 @@ const Datos = (() => {
     /** pedido: { url_pdf, anio, semestre, forzar }, todos opcionales. Sigue en segundo plano: ver `importacion` */
     importarPeriodo: (pedido) => json("/scraping/periodo", pedido),
     importacion: async () => (await json("/scraping/estado")).periodo,
+    usuarios: () => json("/usuarios"),
+    /** cambios: { nombre, email, desactivado }, los que hagan falta */
+    cambiarUsuario: (id, cambios) => json(`/usuarios/${id}`, cambios, "PATCH"),
+    /** Devuelve la contraseña temporal: no se puede volver a ver */
+    blanquearClave: async (id) => (await json(`/usuarios/${id}/blanquear`, undefined, "POST")).clave,
+    borrarUsuario: (id) => pedir(`/usuarios/${id}`, undefined, "DELETE"),
   };
 })();
