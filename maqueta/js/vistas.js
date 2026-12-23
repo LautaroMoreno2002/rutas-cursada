@@ -235,7 +235,8 @@ Vistas.avance = (carreras, id, { nodos, aristas, av, disponibles, enPrimerSemest
         ${enPrimerSemestre.length ? `<p class="tenue" style="margin-top:10px">En el 1° semestre, por ser anual: ${enPrimerSemestre.map(esc).join(", ")}.</p>` : ""}
         <div class="botones" style="margin-top:14px">
           <a class="btn primario chico" href="#/planificar/${esc(id)}">Planificar con esto</a>
-          <button class="btn chico" id="btn-limpiar">Borrar todo</button>
+          <button type="button" class="btn chico" id="btn-todas">Marcar todas</button>
+          <button type="button" class="btn chico" id="btn-limpiar">Borrar todo</button>
         </div>
       </div>
     </aside>
@@ -289,10 +290,20 @@ function vistaSemestre(s, i) {
   </article>`;
 }
 
+/** ¿Se llega a la fecha elegida? Si no, los motivos y los cambios para lograrlo. */
+const vistaObjetivo = (o) => !o ? "" : o.viable
+  ? `<div class="nota ok"><span>✓</span><span>Llegás a terminar en el <b>${esc(o.etiqueta)}</b> o antes.</span></div>`
+  : `<div class="nota error objetivo"><span>⚠</span><div><b>${o.imposible ? "No se puede" : "No encontramos cómo"} terminar en el ${esc(o.etiqueta)}</b>
+      <ul>${o.motivos.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>
+      ${o.sugerencias.length ? `<p>Podés probar con:</p><div class="botones">${o.sugerencias.map((s, i) =>
+        `<button type="button" class="btn chico" data-sugerencia="${i}">${esc(s.texto)}</button>`).join("")}</div>` : ""}
+      <p>Abajo están los mejores caminos con lo que elegiste.</p></div></div>`;
+
 Vistas.camino = (res, idx) => {
   const p = res.planes[idx];
   const estimados = p.semestres.some((s) => s.fuente_oferta !== "real");
   return `
+    ${vistaObjetivo(res.objetivo)}
     <div class="caminos-tabs" role="tablist">${res.planes.map((q, i) => `
       <button class="camino-tab" role="tab" aria-selected="${i === idx}" data-camino="${i}">
         <b>Camino ${i + 1} · ${ESTRATEGIA[q.estrategia] || q.estrategia}</b>
@@ -313,7 +324,7 @@ Vistas.camino = (res, idx) => {
     ${p.semestres.map(vistaSemestre).join("")}`;
 };
 
-Vistas.planificar = (carreras, id, inicios, cursadas, preferencias) => `
+Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => `
   <div class="cabecera"><div><h1>Planificar cursada</h1>
     <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.</p></div></div>
   <div class="plan-layout">
@@ -324,9 +335,9 @@ Vistas.planificar = (carreras, id, inicios, cursadas, preferencias) => `
       <fieldset class="campo"><legend>Empiezo en</legend>
         <div class="segmentado">${inicios.map((x, i) =>
         `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
-      ${camposPreferencias(preferencias)}
+      <div id="campos-plan">${camposPreferencias(preferencias, periodo)}</div>
       <button type="submit" class="btn primario ancho" id="btn-planificar">Armar caminos</button>
-      <p class="tenue centrado">Lo que cambies acá vale para esta vez. <a href="#/configuracion/horarios">Cambiar mis horarios</a></p>
+      <p class="tenue centrado">Lo que cambies acá vale para esta vez. <a href="#/configuracion/horarios">Cambiar mis preferencias</a></p>
     </form>
     <section id="resultado" aria-live="polite"></section>
   </div>`;

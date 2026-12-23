@@ -72,6 +72,20 @@ function guardarCursadas(det, ids) {
     });
 }
 
+/** Para quien ya cursó casi todo: marca el plan entero y después saca las que le faltan. */
+function marcarTodas(det) {
+  const n = cursadasDe(det).size, total = det.plan_estudios.length;
+  if (n && n < total && !confirm(`Ya tenés ${n} materias marcadas. ¿Marcar las ${total} de ${det.nombre}?`)) return false;
+  guardarCursadas(det, new Set(det.plan_estudios.map((m) => m.id)));
+  toast("Marcamos todas. Ahora sacá las que no cursaste.");
+  return true;
+}
+function desmarcarTodas(det) {
+  if (!confirm(`¿Desmarcar todas las materias de ${det.nombre}?`)) return false;
+  guardarCursadas(det, new Set());
+  return true;
+}
+
 /** Recalcula estados y avance en el cliente (como hace GET /carreras/{id}/correlativas). */
 function calcularGrafo(base, det, cursadas, periodo) {
   const plan = new Map(det.plan_estudios.map((m, i) => [m.id, { ...m, orden: i }]));
@@ -126,11 +140,8 @@ const rutas = {
     const g = calcularGrafo(base, det, cursadasDe(det), periodo);
     return { html: Vistas.avance(carreras, id, g), seccion: "avance", montar() {
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/avance/${e.target.value}`));
-      $("#btn-limpiar").addEventListener("click", () => {
-        if (!confirm(`¿Desmarcar todas las materias de ${det.nombre}?`)) return;
-        guardarCursadas(det, new Set());
-        navegar({ arriba: false });
-      });
+      $("#btn-todas").addEventListener("click", () => marcarTodas(det) && navegar({ arriba: false }));
+      $("#btn-limpiar").addEventListener("click", () => desmarcarTodas(det) && navegar({ arriba: false }));
       const arbol = $("#arbol");
       $$(".nodo", arbol).forEach((n) => {
         const mid = n.dataset.id;
@@ -164,7 +175,7 @@ const rutas = {
     const [carreras, det, periodo] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual()]);
     const cursadas = [...cursadasDe(det)];
     const inicios = [periodo, semestreSiguiente(periodo)];
-    return { html: Vistas.planificar(carreras, id, inicios, cursadas.length, Estado.usuario.preferencias), seccion: "planificar", montar() {
+    return { html: Vistas.planificar(carreras, id, inicios, cursadas.length, Estado.usuario.preferencias, periodo), seccion: "planificar", montar() {
       const form = $("#form-plan"), resultado = $("#resultado"), boton = $("#btn-planificar");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/planificar/${e.target.value}`));
       montarPreferencias(form);
@@ -178,6 +189,12 @@ const rutas = {
         resultado.innerHTML = Vistas.camino(res, camino);
         $$("[data-camino]", resultado).forEach((b) => b.addEventListener("click", () => mostrar(res, pedido, +b.dataset.camino)));
         $$("[data-ir]", resultado).forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
+        $$("[data-sugerencia]", resultado).forEach((b) => b.addEventListener("click", () => {
+          const { cambios } = res.objetivo.sugerencias[+b.dataset.sugerencia];
+          $("#campos-plan").innerHTML = camposPreferencias({ ...pedido.preferencias, ...cambios }, periodo);
+          montarPreferencias(form);
+          calcular();
+        }));
         $("#btn-excel").addEventListener("click", async (e) => {
           const excel = e.currentTarget;
           excel.disabled = true;
@@ -267,11 +284,12 @@ const rutas = {
       } };
     }
     if (seccion === "horarios") {
-      return { html: Vistas.configuracion(seccion, Vistas.configHorarios(Estado.usuario)), seccion: "configuracion", montar() {
+      const periodo = await periodoActual();
+      return { html: Vistas.configuracion(seccion, Vistas.configHorarios(Estado.usuario, periodo)), seccion: "configuracion", montar() {
         montarPreferencias($("#form-horarios"));
         alEnviar($("#form-horarios"), async (f) => {
           Estado.usuario = await Datos.guardarPreferencias(leerPreferencias(f));
-          toast("Horarios guardados");
+          toast("Preferencias guardadas");
         });
       } };
     }
@@ -281,12 +299,24 @@ const rutas = {
       const lista = $("#lista-materias");
       $("#sel-carrera").addEventListener("change", (e) => (location.hash = `#/configuracion/materias/${e.target.value}`));
       montarFiltro($("#filtro-materias"), lista);
-      lista.addEventListener("change", (e) => {
-        alternarCursada(det, e.target.value);
+      const pintar = () => {
         const ids = cursadasDe(det);
         $$("input", lista).forEach((c) => (c.checked = ids.has(c.value)));
         $(".contador b").textContent = ids.size;
-      });
+        $$("[data-grupo-todas]", lista).forEach((b) => (b.textContent =
+          $("input:not(:checked)", b.closest("fieldset")) ? "marcar todas" : "desmarcar"));
+      };
+      pintar();
+      lista.addEventListener("change", (e) => { alternarCursada(det, e.target.value); pintar(); });
+      $("#btn-todas").addEventListener("click", () => marcarTodas(det) && pintar());
+      $("#btn-ninguna").addEventListener("click", () => desmarcarTodas(det) && pintar());
+      $$("[data-grupo-todas]", lista).forEach((b) => b.addEventListener("click", () => {
+        // un semestre entero, con sus correlativas (o, al sacarlo, con las que dependen de él)
+        const suyas = $$("input", b.closest("fieldset")), marcar = suyas.some((c) => !c.checked), ids = cursadasDe(det);
+        suyas.flatMap((c) => [c.value, ...relacionadas(det, c.value, marcar)]).forEach((x) => (marcar ? ids.add(x) : ids.delete(x)));
+        guardarCursadas(det, ids);
+        pintar();
+      }));
     } };
   },
 

@@ -7,33 +7,99 @@ const avatar = (u, clase = "") => `<span class="avatar ${clase}">${u.foto
 
 const TURNOS = [["manana", "Mañana"], ["tarde", "Tarde"], ["noche", "Noche"]];
 
-/** Campos de horario y carga. Se usan en el registro, en Configuración y en Planificar. */
-function camposPreferencias(p = {}) {
+const FRANJA_TURNO = { manana: ["07:00", "13:00"], tarde: ["13:00", "18:00"], noche: ["18:00", "23:00"] };
+const PRIORIDADES = [["anuales", "Anuales primero (recomendado)"], ["semestrales", "Semestrales primero"], ["ninguna", "Sin distinguir"]];
+
+/** Horas de a 30 minutos, más la que ya estaba elegida si cae en el medio. */
+const horasDelDia = Array.from({ length: 33 }, (_, i) => `${String(7 + (i >> 1)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+const selectorHora = (elegida, nombre) => `<select aria-label="${nombre}">${[...new Set([...horasDelDia, elegida])].sort()
+  .map((h) => `<option ${h === elegida ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>`;
+const filaFranja = (desde = "18:00", hasta = "22:00") => `<span class="franja">
+  ${selectorHora(desde, "Desde")} a ${selectorHora(hasta, "Hasta")}
+  <button type="button" class="btn-mini" data-sacar aria-label="Sacar este horario">✕</button></span>`;
+const filasFranjas = (franjas) => DIAS_CORTOS.map((d, i) => {
+  const suyas = franjas.filter((f) => f.dia === i + 1);
+  return `<div class="dia-franjas" data-dia="${i + 1}"><b>${d}</b>
+    <div>${suyas.map((f) => filaFranja(f.desde, f.hasta)).join("")}<span class="tenue sin-franjas">No curso</span></div>
+    <button type="button" class="btn-mini" data-sumar aria-label="Agregar un horario el ${d}">+</button></div>`;
+}).join("");
+/** Los turnos y días elegidos, como horarios: es el punto de partida para ajustarlos. */
+function franjasDeTurnos(turnos, dias) {
+  const juntas = [];
+  TURNOS.filter(([k]) => turnos.includes(k)).forEach(([k]) => {
+    const [desde, hasta] = FRANJA_TURNO[k], ultima = juntas.at(-1);
+    if (ultima?.hasta === desde) ultima.hasta = hasta; else juntas.push({ desde, hasta });
+  });
+  return dias.flatMap((dia) => (dia === 6 ? [{ desde: "07:00", hasta: "23:00" }] : juntas).map((f) => ({ dia, ...f })));
+}
+
+/** Campos de horario y carga. Se usan en el registro, en Configuración y en Planificar.
+ *  Con `periodo` se suman los que ajustan el camino: horas, prioridad y fecha para recibirse. */
+function camposPreferencias(p = {}, periodo = null) {
   // en la API, sin turnos o días elegidos significa "todos" (o noche, si trabaja)
   const turnos = p.turnos?.length ? p.turnos : p.trabaja ? ["noche"] : TURNOS.map(([k]) => k);
   const dias = p.dias?.length ? p.dias : [1, 2, 3, 4, 5, 6];
-  const max = Math.min(p.max_materias || 3, 6);
+  const max = p.max_materias || 3, franjas = p.horarios || [], exacto = franjas.length > 0;
+  const fechas = [];
+  for (let s = periodo; s && fechas.length < 24; s = semestreSiguiente(s)) fechas.push(s);
+  const opcion = (v, t, elegida) => `<option value="${v}" ${elegida ? "selected" : ""}>${t}</option>`;
   return `
+    ${periodo ? `<label class="campo"><span>Quiero terminar, como mucho, en</span><select name="meta">${opcion("", "Lo antes posible")}
+      ${fechas.map((f) => opcion(`${f.anio}-${f.semestre}`, `${f.semestre}° semestre ${f.anio}`,
+        f.anio === p.terminar_anio && f.semestre === (p.terminar_semestre || 2))).join("")}</select></label>` : ""}
     <label class="campo"><span>Materias por semestre: <output name="out-max">${max}</output></span>
-      <input type="range" min="1" max="6" value="${max}" name="max"></label>
+      <input type="range" min="1" max="8" value="${max}" name="max"></label>
+    ${periodo ? `<label class="campo"><span>Máximo de horas por semana</span>
+        <input type="number" name="horas" min="1" max="60" step="1" placeholder="Sin máximo" value="${p.max_horas_semanales ?? ""}"></label>
+      <label class="campo"><span>Prioridad</span><select name="prioridad">${PRIORIDADES.map(([k, t]) =>
+        opcion(k, t, k === (p.prioridad || "anuales"))).join("")}</select></label>` : ""}
+    <fieldset class="campo"><legend>Cuándo puedo cursar</legend><div class="segmentado">
+      <label><input type="radio" name="modo" value="turnos" ${exacto ? "" : "checked"}> Por turno</label>
+      <label><input type="radio" name="modo" value="horarios" ${exacto ? "checked" : ""}> Por día y hora</label></div></fieldset>
+    <div data-modo="horarios" class="campo franjas ${exacto ? "" : "oculto"}">${filasFranjas(franjas)}</div>
+    <div data-modo="turnos" class="${exacto ? "oculto" : ""}">
     <label class="interruptor"><input type="checkbox" name="trabaja" ${p.trabaja ? "checked" : ""}> Trabajo (noche y sábados)</label>
     <fieldset class="campo"><legend>Turnos</legend><div class="segmentado">${TURNOS.map(([k, t]) =>
       `<label><input type="checkbox" name="turno" value="${k}" ${turnos.includes(k) ? "checked" : ""}> ${t}</label>`).join("")}</div></fieldset>
     <fieldset class="campo"><legend>Días</legend><div class="segmentado">${DIAS_CORTOS.map((d, i) =>
-      `<label><input type="checkbox" name="dia" value="${i + 1}" ${dias.includes(i + 1) ? "checked" : ""}> ${d}</label>`).join("")}</div></fieldset>`;
+      `<label><input type="checkbox" name="dia" value="${i + 1}" ${dias.includes(i + 1) ? "checked" : ""}> ${d}</label>`).join("")}</div></fieldset>
+    </div>`;
 }
+const marcados = (form, n) => $$(`[name=${n}]:checked`, form).map((c) => c.value);
 function montarPreferencias(form) {
+  const franjas = $(".franjas", form);
+  $$("[name=modo]", form).forEach((r) => r.addEventListener("change", () => {
+    if (r.value === "horarios" && !$(".franja", franjas))
+      franjas.innerHTML = filasFranjas(franjasDeTurnos(marcados(form, "turno"), marcados(form, "dia").map(Number)));
+    $$("[data-modo]", form).forEach((x) => x.classList.toggle("oculto", x.dataset.modo !== r.value));
+  }));
+  franjas.addEventListener("click", (e) => {
+    if (e.target.closest("[data-sacar]")) e.target.closest(".franja").remove();
+    if (e.target.closest("[data-sumar]")) $(".sin-franjas", e.target.closest(".dia-franjas")).insertAdjacentHTML("beforebegin", filaFranja());
+  });
   form.max.addEventListener("input", () => (form["out-max"].value = form.max.value));
   form.trabaja.addEventListener("change", () => {
     if (form.trabaja.checked) $$("[name=turno]", form).forEach((c) => (c.checked = c.value === "noche"));
   });
 }
-/** Lee los campos de arriba. Falla si no quedó ningún turno o día. */
+/** Lee los campos de arriba. Falla si no quedó ningún turno, día u horario. */
 function leerPreferencias(form) {
-  const marcados = (n) => $$(`[name=${n}]:checked`, form).map((c) => c.value);
-  const turnos = marcados("turno"), dias = marcados("dia").map(Number);
-  if (!turnos.length || !dias.length) throw new Error("Elegí al menos un turno y un día");
-  return { max_materias: +form.max.value, trabaja: form.trabaja.checked, turnos, dias };
+  const turnos = marcados(form, "turno"), dias = marcados(form, "dia").map(Number), exacto = form.modo.value === "horarios";
+  const res = { max_materias: +form.max.value, trabaja: form.trabaja.checked, turnos, dias, horarios: [] };
+  if (exacto) {
+    $$(".franja", form).forEach((f) => {
+      const [desde, hasta] = $$("select", f).map((i) => i.value), fila = f.closest(".dia-franjas");
+      if (desde >= hasta) throw new Error(`Revisá el horario del ${$("b", fila).textContent}: tiene que terminar después de empezar`);
+      res.horarios.push({ dia: +fila.dataset.dia, desde, hasta });
+    });
+    if (!res.horarios.length) throw new Error("Cargá al menos un horario");
+  } else if (!turnos.length || !dias.length) throw new Error("Elegí al menos un turno y un día");
+  if (form.meta) {
+    const [anio, semestre] = form.meta.value.split("-").map(Number);
+    Object.assign(res, { prioridad: form.prioridad.value, max_horas_semanales: +form.horas.value || null,
+      terminar_anio: anio || null, terminar_semestre: semestre || null });
+  }
+  return res;
 }
 
 const normalizar = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
@@ -146,7 +212,7 @@ async function achicarFoto(archivo) {
 }
 
 /* ============================================================ configuración */
-const SECCIONES_CONFIG = [["materias", "Materias cursadas"], ["carreras", "Mis carreras"], ["horarios", "Horarios"]];
+const SECCIONES_CONFIG = [["materias", "Materias cursadas"], ["carreras", "Mis carreras"], ["horarios", "Preferencias"]];
 
 Vistas.configuracion = (seccion, cuerpo) => `
   <div class="cabecera"><div><h1>Configuración</h1></div></div>
@@ -162,13 +228,17 @@ Vistas.configMaterias = (carreras, det, cursadas) => {
     (grupos.get(s) || grupos.set(s, []).get(s)).push(m);
   });
   return `
-  <p class="suave parrafo">Tildá las materias que ya regularizaste o aprobaste. Se guarda solo, y también se marcan las correlativas.</p>
+  <p class="suave parrafo">Tildá las materias que ya regularizaste o aprobaste. Se guarda solo, y también se marcan las correlativas.
+    ¿Te faltan pocas? Marcá todas y sacá las que no cursaste.</p>
   <div class="filtros">${selectorCarrera(carreras, det.id)}
     <label class="campo"><span>Materia</span><input type="search" id="filtro-materias" placeholder="Buscar…"></label></div>
   <p class="contador"><b class="num">${cursadas.size}</b> de ${det.plan_estudios.length} materias cursadas ·
     <a href="#/avance/${esc(det.id)}">ver en el árbol</a> · <a href="#/planificar/${esc(det.id)}">planificar</a></p>
+  <div class="botones barra-materias"><button type="button" class="btn chico" id="btn-todas">Marcar todas</button>
+    <button type="button" class="btn chico" id="btn-ninguna">Desmarcar todas</button></div>
   <div class="grupos-materias" id="lista-materias">${[...grupos].sort((a, b) => a[0] - b[0]).map(([s, lista]) => `
-    <fieldset class="tarjeta pad opciones-grupo" data-grupo><legend>${s === 99 ? "Otras materias" : `Semestre ${s}`}</legend>
+    <fieldset class="tarjeta pad opciones-grupo" data-grupo><legend>${s === 99 ? "Otras materias" : `Semestre ${s}`}
+        <button type="button" class="enlace" data-grupo-todas>marcar todas</button></legend>
       ${lista.map((m) => `<label data-nombre="${esc(m.nombre)}"><input type="checkbox" value="${esc(m.id)}" ${cursadas.has(m.id) ? "checked" : ""}>
         <span>${esc(m.nombre)}</span></label>`).join("")}</fieldset>`).join("")}</div>`;
 };
@@ -184,10 +254,10 @@ Vistas.configCarreras = (mias, otras) => `
     <p class="tenue">Las materias que comparten el mismo nombre en dos carreras se informan una sola vez.</p>
   </div>`;
 
-Vistas.configHorarios = (u) => `
-  <form class="tarjeta pad angosta" id="form-horarios"><h2>Mis horarios</h2>
+Vistas.configHorarios = (u, periodo) => `
+  <form class="tarjeta pad angosta" id="form-horarios"><h2>Mis horarios y preferencias</h2>
     <p class="suave parrafo">Planificar arranca con estos valores.</p>
-    ${camposPreferencias(u.preferencias)}
+    ${camposPreferencias(u.preferencias, periodo)}
     ${errorForm}<button type="submit" class="btn primario">Guardar</button></form>`;
 
 /* ============================================================ ayuda */
@@ -195,8 +265,13 @@ const AYUDA = [
   ["¿Qué materias marco como cursadas?", `Las que regularizaste (4 o más, aunque te falte el final) y las aprobadas. Con la correlativa
     regularizada ya podés cursar la siguiente. Se marcan en <a href="#/configuracion/materias">Configuración</a> o en el árbol de <a href="#/avance">Mi avance</a>.`],
   ["¿Cómo agrego otra carrera?", `En <a href="#/configuracion/carreras">Configuración › Mis carreras</a>. Después la elegís en el selector de cada pantalla.`],
-  ["¿Cómo armo mi plan?", `Entrá en <a href="#/planificar">Planificar</a>, ajustá turnos, días y cantidad de materias, y tocá "Armar caminos".
+  ["¿Cómo armo mi plan?", `Entrá en <a href="#/planificar">Planificar</a>, ajustá horarios y cantidad de materias, y tocá "Armar caminos".
     Podés comparar los caminos y descargarlos en Excel.`],
+  ["¿Puedo cargar mis horarios exactos?", `Sí. En "Cuándo puedo cursar" elegí "Por día y hora" y poné desde y hasta qué hora podés cada día.
+    Con el + agregás otro rato el mismo día. Se guardan en <a href="#/configuracion/horarios">Configuración</a>.`],
+  ["¿Puedo elegir cuándo recibirme?", `Sí, con "Quiero terminar, como mucho, en". Si no se llega, te explicamos por qué y qué podés cambiar para lograrlo.`],
+  ["¿Qué hace la prioridad?", `Define qué materias entran primero en cada semestre. Conviene dejar las anuales primero: si perdés la inscripción,
+    esperás un año. Con las semestrales primero, el camino suele ser más largo.`],
   ["¿Por qué una materia anual no aparece este semestre?", `La inscripción a las anuales abre solo en el 1° semestre. Por ejemplo, el Taller de Tesina de Sistemas:
     se empieza en el 1° semestre, los jueves a la noche, y sigue en el 2°.`],
   ["¿Qué quiere decir \"Horario estimado\"?", `La UNGS publica la oferta de un semestre por vez. Para los que siguen usamos esos mismos horarios como referencia,
