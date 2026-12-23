@@ -1,20 +1,25 @@
 """
-API de Rutas de Cursada (FastAPI, sin base de datos: todo en archivos JSON).
+API de Rutas de Cursada (FastAPI). También entrega la web, así todo sale de una sola dirección.
 
-    python -m uvicorn api.main:app --reload --app-dir src
+    python iniciar.py       en una PC
+    uvicorn app:app         en un servidor (app.py está en la raíz del repo)
 
-Documentación interactiva: http://localhost:8000/docs
+La base se elige con DATABASE_URL (ver src/db/db.py). Documentación interactiva: http://localhost:8000/docs
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import os
 import re
 import secrets
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from api import config, correo, datos, scraping, sesion, usuarios
@@ -23,12 +28,24 @@ from api.normalizacion import clave
 from api.planificador import Fija, Preferencias, avance, planificar, seguir
 from api.usuarios import (Clave, MateriaUsuario, ResenaNueva, RutaCambios, RutaNueva, UsuarioCambios,
                           UsuarioNuevo)
+from db import db
+
+
+@asynccontextmanager
+async def al_iniciar(_app):
+    """Crea las tablas y carga los datos antes del primer pedido. Si la base no responde, se ve acá."""
+    datos.preparar()
+    if n := usuarios.importar_json():
+        print(f"Se pasaron {n} cuentas de src/data/usuarios a la base de datos", flush=True)
+    yield
+
 
 app = FastAPI(
+    lifespan=al_iniciar,
     title="Rutas de Cursada UNGS",
     version="1.0.0",
     description="Carreras, correlativas, oferta de comisiones, datos del estudiante y planificación "
-                "de la cursada. Los datos salen de los scripts de src/scrapper y se guardan en JSON.",
+                "de la cursada. Los datos salen de los scripts de src/scrapper y se guardan en la base.",
     openapi_tags=[
         {"name": "Carreras", "description": "Plan de estudios, correlativas, itinerarios y ámbitos"},
         {"name": "Oferta", "description": "Comisiones, días y horarios del período"},
@@ -39,7 +56,21 @@ app = FastAPI(
         {"name": "Scraping", "description": "Actualizar los datos ejecutando los scripts"},
     ],
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+# La web y la API salen de la misma dirección. Solo si la web se publica en otra, va acá: https://una.com,https://otra.com
+if origenes := [o.strip().rstrip("/") for o in os.getenv("CORS_ORIGENES", "").split(",") if o.strip()]:
+    app.add_middleware(CORSMiddleware, allow_origins=origenes, allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def cabeceras(pedido, seguir_):
+    r = await seguir_(pedido)
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    r.headers["Referrer-Policy"] = "same-origin"
+    # El navegador guarda la web pero pregunta si cambió: una versión nueva se ve al recargar
+    r.headers.setdefault("Cache-Control", "no-cache" if "etag" in r.headers else "no-store")
+    return r
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -81,19 +112,12 @@ def _resolver_ids(carrera: datos.Carrera, valores: list[str]) -> set[str]:
 
 
 # ------------------------------------------------------------------ #
-@app.get("/", include_in_schema=False)
-def raiz():
-    return {"api": "Rutas de Cursada UNGS", "docs": "/docs", "estado": "/estado"}
-
-
 @app.get("/estado", tags=["Scraping"], summary="Qué datos hay cargados")
 def estado_datos():
-    def info(ruta):
-        return {"archivo": str(ruta.relative_to(config.SRC)) if ruta.is_relative_to(config.SRC) else str(ruta),
-                "existe": ruta.exists()}
     return {
-        "carreras": {**info(config.CARRERAS_JSON), "cantidad": len(datos.carreras())},
-        "oferta": {**info(config.PERIODO_JSON), "actividades": len(datos.oferta()), "periodo": datos.periodo_actual()},
+        "base": db.motor().dialect.name,
+        "carreras": {"cantidad": len(datos.carreras())},
+        "oferta": {"actividades": len(datos.oferta()), "periodo": datos.periodo_actual()},
         "usuarios": usuarios.cantidad(),
         "resenas": len(usuarios.listar_resenas()),
     }
@@ -231,12 +255,21 @@ def ver_periodo():
     return datos.periodo_actual()
 
 
-@app.put("/oferta/periodo", tags=["Oferta"], summary="Indicar a qué año y semestre corresponde la oferta")
+def requiere_admin(x_admin_token: str | None = Header(None, description="Valor de ADMIN_TOKEN del .env")):
+    """Protege lo que cambia los datos de todos: el período de la oferta y el scraping."""
+    esperado = config.admin_token()
+    if not esperado:
+        raise HTTPException(503, "Deshabilitado: definí ADMIN_TOKEN en el .env para usarlo")
+    if not x_admin_token or not secrets.compare_digest(x_admin_token.encode(), esperado.encode()):
+        raise HTTPException(401, "Falta el header X-Admin-Token o es incorrecto")
+
+
+@app.put("/oferta/periodo", tags=["Oferta"], dependencies=[Depends(requiere_admin)],
+         summary="Indicar a qué año y semestre corresponde la oferta (requiere X-Admin-Token)")
 def fijar_periodo(p: PeriodoIn):
-    from api import almacen
-    actual = almacen.leer(config.PERIODO_META_JSON, {}) or {}
-    actual.update(p.model_dump())
-    almacen.escribir(config.PERIODO_META_JSON, actual)
+    with datos.cambiar() as con:
+        actual = {**datos.leer_dato("periodo", {}, con), **p.model_dump()}
+        datos.guardar_periodo(con, actual)
     return actual
 
 
@@ -249,12 +282,14 @@ def listar_aulas():
                 if cl.aula:
                     d = uso.setdefault(cl.aula, {"aula": cl.aula, "edificacion": cl.edificacion, "materias": set()})
                     d["materias"].add(a.nombre)
+    por_aula: dict[str, list[int]] = {}
     for r in usuarios.listar_resenas():
-        if r.get("aula"):
+        if r["aula"]:
+            por_aula.setdefault(r["aula"], []).append(r["puntaje"])
             uso.setdefault(r["aula"], {"aula": r["aula"], "edificacion": None, "materias": set()})
     res = []
     for aula, d in uso.items():
-        puntajes = [r["puntaje"] for r in usuarios.listar_resenas(aula=aula)]
+        puntajes = por_aula.get(aula, [])
         res.append({**d, "materias": sorted(d["materias"]), "resenas": len(puntajes),
                     "puntaje_promedio": round(sum(puntajes) / len(puntajes), 2) if puntajes else None})
     return sorted(res, key=lambda x: x["aula"])
@@ -289,8 +324,12 @@ class Ingreso(BaseModel):
 
 @app.post("/auth/login", tags=["Cuenta"], summary="Ingresar")
 def ingresar(i: Ingreso):
-    u = usuarios.por_email(i.email.strip())
-    if not u or not sesion.coincide(i.clave, u["clave"]):
+    email = i.email.strip()
+    sesion.frenar(email)
+    u = usuarios.por_email(email)
+    bien = bool(u) and sesion.coincide(i.clave, u["clave"])
+    sesion.anotar_intento(email, bien)
+    if not bien:
         raise HTTPException(401, "El email o la contraseña no son correctos")
     return _con_token(u)
 
@@ -312,7 +351,10 @@ def _mandar_codigo(email: str) -> None:
 @app.post("/auth/olvide", tags=["Cuenta"], status_code=202, summary="Pedir por email un código para recuperar la contraseña")
 def olvide_clave(p: PedidoCodigo, tareas: BackgroundTasks):
     # se busca y se envía después de responder: la respuesta no revela si el email tiene cuenta
-    tareas.add_task(_mandar_codigo, p.email.strip())
+    if os.getenv("VERCEL"):     # ahí el proceso se congela al responder: se envía antes
+        _mandar_codigo(p.email.strip())
+    else:
+        tareas.add_task(_mandar_codigo, p.email.strip())
     return {"por_email": correo.configurado()}
 
 
@@ -323,8 +365,12 @@ class ClaveNueva(PedidoCodigo):
 
 @app.post("/auth/restablecer", tags=["Cuenta"], summary="Elegir otra contraseña con el código recibido (cierra las sesiones)")
 def restablecer_clave(c: ClaveNueva):
-    u = usuarios.por_email(c.email.strip())
-    if not u or not sesion.codigo_valido(u, c.codigo):
+    email = c.email.strip()
+    sesion.frenar(email)
+    u = usuarios.por_email(email)
+    bien = bool(u) and sesion.codigo_valido(u, c.codigo)
+    sesion.anotar_intento(email, bien)
+    if not bien:
         raise HTTPException(422, "El código no es correcto o ya venció. Podés pedir otro")
     return _con_token(_cambiar_clave(u, c.nueva))
 
@@ -356,11 +402,10 @@ def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_act
     if "email" not in valores:
         return _modificar(u, lambda x: x.update(valores))
     valores["email"] = valores["email"].lower()
-    with usuarios.emails:
-        otro = usuarios.por_email(valores["email"])
-        if otro and otro["id"] != u["id"]:
-            raise HTTPException(409, "Ya hay una cuenta con ese email")
+    try:
         return _modificar(u, lambda x: x.update(valores, recuperar=None))     # el código fue a la casilla anterior
+    except usuarios.EmailRepetido:
+        raise HTTPException(409, "Ya hay una cuenta con ese email")
 
 
 @app.delete("/yo", tags=["Cuenta"], status_code=204, summary="Borrar mi cuenta")
@@ -471,27 +516,25 @@ def avance_cuenta(u: dict = Depends(sesion.usuario_actual)):
 # ------------------------------------------------------------------ #
 @app.get("/resenas", tags=["Reseñas"], summary="Opiniones (filtrables)")
 def listar_resenas(aula: str | None = None, materia_id: str | None = None,
-                   carrera_id: str | None = None, usuario_id: str | None = None):
-    return usuarios.listar_resenas(aula=aula, materia_id=materia_id, carrera_id=carrera_id, usuario_id=usuario_id)
+                   carrera_id: str | None = None):
+    return usuarios.listar_resenas(aula=aula, materia_id=materia_id, carrera_id=carrera_id)
 
 
 @app.post("/resenas", tags=["Reseñas"], status_code=201, summary="Opinar sobre un aula o una comisión")
-def crear_resena(r: ResenaNueva):
+def crear_resena(r: ResenaNueva, u: dict = Depends(sesion.usuario_actual)):
     if not (r.aula or r.materia_id):
         raise HTTPException(422, "Indicá al menos un aula o una materia")
-    if r.usuario_id and not usuarios.obtener(r.usuario_id):
-        raise HTTPException(404, f"No existe el usuario '{r.usuario_id}'")
     if r.carrera_id:
         c = _carrera(r.carrera_id)
         if r.materia_id and r.materia_id not in c.materias:
             raise HTTPException(422, f"La materia '{r.materia_id}' no está en {c.nombre}")
-    return usuarios.crear_resena(r)
+    return usuarios.crear_resena(r, u["id"])
 
 
-@app.delete("/resenas/{rid}", tags=["Reseñas"], status_code=204, summary="Borrar una reseña")
-def borrar_resena(rid: str):
-    if not usuarios.borrar_resena(rid):
-        raise HTTPException(404, f"No existe la reseña '{rid}'")
+@app.delete("/resenas/{rid}", tags=["Reseñas"], status_code=204, summary="Borrar una reseña propia")
+def borrar_resena(rid: str, u: dict = Depends(sesion.usuario_actual)):
+    if not usuarios.borrar_resena(rid, u["id"]):
+        raise HTTPException(404, f"No tenés una reseña '{rid}'")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -646,15 +689,6 @@ def ruta_excel(carrera_id: str, ruta_id: str, u: dict = Depends(sesion.usuario_a
 # ------------------------------------------------------------------ #
 # Scraping
 # ------------------------------------------------------------------ #
-def requiere_admin(x_admin_token: str | None = Header(None, description="Valor de ADMIN_TOKEN del .env")):
-    """Protege los endpoints que disparan el scraping (son lentos y le pegan al sitio de la UNGS)."""
-    esperado = config.admin_token()
-    if not esperado:
-        raise HTTPException(503, "Scraping deshabilitado: definí ADMIN_TOKEN en el .env para usarlo")
-    if not x_admin_token or not secrets.compare_digest(x_admin_token, esperado):
-        raise HTTPException(401, "Falta el header X-Admin-Token o es incorrecto")
-
-
 class PedidoScrapingCarreras(BaseModel):
     filtro: str | None = Field(None, description="Solo carreras cuyo nombre o URL contenga este texto (ej. sistemas)")
     url_carreras: str | None = Field(None, description="Por defecto URL_CARRERAS del .env")
@@ -686,6 +720,16 @@ def scrapear_periodo(p: PedidoScrapingPeriodo | None = None):
     return {"mensaje": "Scraping del período iniciado", "estado": "/scraping/estado"}
 
 
-@app.get("/scraping/estado", tags=["Scraping"], summary="Estado y salida de los últimos scrapings")
-def estado_scraping():
-    return scraping.estado()
+@app.get("/scraping/estado", tags=["Scraping"], summary="Estado de los últimos scrapings (con X-Admin-Token, también la salida)")
+def estado_scraping(x_admin_token: str | None = Header(None)):
+    est = scraping.estado()
+    try:
+        requiere_admin(x_admin_token)
+    except HTTPException:
+        for e in est.values():      # la salida puede mostrar carpetas del servidor
+            e.pop("log", None)
+    return est
+
+
+# La web, al final: los endpoints de arriba tienen prioridad
+app.mount("/", StaticFiles(directory=config.WEB_DIR, html=True), name="web")

@@ -69,16 +69,27 @@ def test_oferta_sin_comisiones_repetidas(cliente):
 # Reseñas
 # ------------------------------------------------------------------ #
 def test_resenas_y_aulas(cliente):
-    r = cliente.post("/resenas", json={"aula": "7114", "puntaje": 4, "comentario": "Buena ventilación"})
+    def cuenta(email):
+        r = cliente.post("/auth/registro", json={"nombre": "Ana", "email": email, "clave": "clave-de-ana", "carreras": ["licenciatura-en-sistemas"]})
+        return {"Authorization": f"Bearer {r.json()['token']}"}
+
+    h, otra = cuenta("resena1@example.com"), cuenta("resena2@example.com")
+    r = cliente.post("/resenas", headers=h, json={"aula": "7114", "puntaje": 4, "comentario": "Buena ventilación"})
     assert r.status_code == 201
-    cliente.post("/resenas", json={"aula": "7114", "puntaje": 2})
-    assert cliente.post("/resenas", json={"puntaje": 3}).status_code == 422
-    assert cliente.post("/resenas", json={"aula": "7114", "puntaje": 9}).status_code == 422
+    cliente.post("/resenas", headers=otra, json={"aula": "7114", "puntaje": 2})
+    assert cliente.post("/resenas", json={"aula": "7114", "puntaje": 1}).status_code == 401          # hay que ingresar
+    assert cliente.post("/resenas", headers=h, json={"puntaje": 3}).status_code == 422
+    assert cliente.post("/resenas", headers=h, json={"aula": "7114", "puntaje": 9}).status_code == 422
     aula = next(a for a in cliente.get("/aulas").json() if a["aula"] == "7114")
     assert aula["resenas"] == 2 and aula["puntaje_promedio"] == 3.0
     rid = r.json()["id"]
-    assert cliente.delete(f"/resenas/{rid}").status_code == 204
-    assert len(cliente.get("/resenas", params={"aula": "7114"}).json()) == 1
+    assert cliente.delete(f"/resenas/{rid}").status_code == 401
+    assert cliente.delete(f"/resenas/{rid}", headers=otra).status_code == 404                        # es de otra persona
+    assert cliente.delete(f"/resenas/{rid}", headers=h).status_code == 204
+    quedan = cliente.get("/resenas", params={"aula": "7114"}).json()
+    assert len(quedan) == 1 and "usuario_id" not in quedan[0]
+    cliente.delete("/yo", headers=otra)
+    assert len(cliente.get("/resenas", params={"aula": "7114"}).json()) == 1                         # sin la cuenta, la opinión queda
 
 
 # ------------------------------------------------------------------ #
@@ -156,13 +167,13 @@ def test_anuales_solo_en_el_primer_semestre(cliente, aprobadas_lautaro):
     assert next(n for n in g["nodos"] if n["id"] == TESINA)["estado"] == "bloqueada"
 
 
-def test_anuales_con_oferta_de_primer_semestre(cliente):
-    cliente.put("/oferta/periodo", json={"anio": 2027, "semestre": 1})
+def test_anuales_con_oferta_de_primer_semestre(cliente, admin):
+    cliente.put("/oferta/periodo", headers=admin, json={"anio": 2027, "semestre": 1})
     try:
         of = cliente.get(f"{C}/oferta").json()
         assert of["solo_primer_semestre"] == [] and TESINA in [m["id"] for m in of["materias"]]
     finally:
-        cliente.put("/oferta/periodo", json={"anio": 2026, "semestre": 2})
+        cliente.put("/oferta/periodo", headers=admin, json={"anio": 2026, "semestre": 2})
 
 
 def test_excel(cliente, aprobadas_lautaro):
@@ -177,10 +188,11 @@ def test_excel(cliente, aprobadas_lautaro):
     assert "Resumen" in wb.sheetnames
 
 
-def test_validaciones(cliente):
+def test_validaciones(cliente, admin):
     assert cliente.post(f"{C}/planificar", json={"aprobadas": ["Materia Inventada"]}).status_code == 422
     assert cliente.post(f"{C}/planificar", json={"preferencias": {"turnos": ["madrugada"]}}).status_code == 422
-    assert cliente.put("/oferta/periodo", json={"anio": 2027, "semestre": 3}).status_code == 422
+    assert cliente.put("/oferta/periodo", headers=admin, json={"anio": 2027, "semestre": 3}).status_code == 422
+    assert cliente.put("/oferta/periodo", json={"anio": 2027, "semestre": 1}).status_code == 401
 
 
 def test_nombres_parecidos_no_se_confunden():

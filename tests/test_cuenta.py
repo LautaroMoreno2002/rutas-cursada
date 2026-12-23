@@ -1,8 +1,10 @@
 """Registro, sesión y datos del estudiante."""
-import json
 from itertools import count
 
 import pytest
+from sqlalchemy import select, update
+
+from db import db, tablas as t
 
 SISTEMAS = "licenciatura-en-sistemas"
 _n = count()
@@ -18,14 +20,21 @@ def cuenta(cliente):
     return {"Authorization": f"Bearer {r.json()['token']}"}, datos
 
 
-def test_registro_guarda_todo_menos_la_clave(cliente, cuenta, datos_dir):
+def en_la_base(uid) -> str:
+    """Todo lo guardado de ese usuario, como texto."""
+    with db.leer() as con:
+        return str([con.execute(select(x).where((x.c.id if x is t.usuario else x.c.usuario_id) == uid)).all()
+                    for x in (t.usuario, t.sesion, t.usuario_materia, t.ruta)])
+
+
+def test_registro_guarda_todo_menos_la_clave(cliente, cuenta):
     h, datos = cuenta
     yo = cliente.get("/yo", headers=h).json()
     assert yo["nombre"] == "Ana" and yo["carreras"] == [SISTEMAS] and yo["preferencias"]["turnos"] == ["noche"]
     assert "clave" not in yo and "sesiones" not in yo
-    archivo = (datos_dir / "usuarios" / f"{yo['id']}.json").read_text(encoding="utf-8")
-    assert datos["clave"] not in archivo                                   # cifrada
-    assert h["Authorization"].split(".")[1] not in archivo                 # el token tampoco queda
+    assert datos["email"] in en_la_base(yo["id"])
+    assert datos["clave"] not in en_la_base(yo["id"])                      # cifrada
+    assert h["Authorization"].split(".")[1] not in en_la_base(yo["id"])    # el token tampoco queda
 
 
 def test_registro_invalido(cliente, cuenta):
@@ -63,11 +72,10 @@ def test_sin_sesion_no_se_accede(cliente, cuenta, metodo, ruta):
     assert cliente.get("/usuarios").status_code == 404                     # ya no se listan los usuarios
 
 
-def test_sesion_vencida(cliente, cuenta, datos_dir):
-    archivo = datos_dir / "usuarios" / f"{cliente.get('/yo', headers=cuenta[0]).json()['id']}.json"
-    u = json.loads(archivo.read_text(encoding="utf-8"))
-    u["sesiones"] = {k: "2020-01-01T00:00:00+00:00" for k in u["sesiones"]}
-    archivo.write_text(json.dumps(u), encoding="utf-8")
+def test_sesion_vencida(cliente, cuenta):
+    uid = cliente.get("/yo", headers=cuenta[0]).json()["id"]
+    with db.escribir() as con:
+        con.execute(update(t.sesion).where(t.sesion.c.usuario_id == uid).values(vence="2020-01-01T00:00:00+00:00"))
     assert cliente.get("/yo", headers=cuenta[0]).status_code == 401
 
 
@@ -127,8 +135,8 @@ def test_borrar_cuenta(cliente, cuenta):
     assert cliente.post("/auth/registro", json=datos).status_code == 201    # el email queda libre
 
 
-def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
-    from api import correo, sesion
+def test_recuperar_la_clave(cliente, cuenta, monkeypatch):
+    from api import correo, sesion, usuarios
     h, datos = cuenta
     enviados = []
     monkeypatch.setattr(correo, "enviar", lambda destino, asunto, texto: enviados.append((destino, texto)))
@@ -145,8 +153,7 @@ def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
     codigo = next(x.strip() for x in enviados[0][1].splitlines() if x.startswith("    "))
 
     yo = cliente.get("/yo", headers=h).json()
-    archivo = datos_dir / "usuarios" / f"{yo['id']}.json"
-    assert "recuperar" not in yo and codigo.replace("-", "") not in archivo.read_text(encoding="utf-8")
+    assert "recuperar" not in yo and codigo.replace("-", "") not in en_la_base(yo["id"])
     assert restablecer("ABCD-2345").status_code == 422 and restablecer(codigo, "corta").status_code == 422
     r = restablecer(codigo.lower().replace("-", " "))
     assert r.status_code == 200 and "recuperar" not in r.json()["usuario"]
@@ -155,9 +162,7 @@ def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
     assert restablecer(codigo).status_code == 422                                         # sirve una sola vez
 
     otro = sesion.nuevo_codigo(yo["id"])
-    u = json.loads(archivo.read_text(encoding="utf-8"))
-    u["recuperar"]["vence"] = "2020-01-01T00:00:00+00:00"
-    archivo.write_text(json.dumps(u), encoding="utf-8")
+    usuarios.modificar(yo["id"], lambda u: u["recuperar"].update(vence="2020-01-01T00:00:00+00:00"))
     assert restablecer(otro).status_code == 422                                           # vencido
 
 
@@ -182,3 +187,48 @@ def test_notas_y_finales(cliente, cuenta):
     assert notas() == (2, 0, 7.5)
     assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 2}).json()["anios_regularidad"] == 2
     assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 0}).json()["anios_regularidad"] == 0
+
+
+def test_muchas_claves_equivocadas(cliente, cuenta):
+    h, datos = cuenta
+    ingresar = lambda clave: cliente.post("/auth/login", json={"email": datos["email"], "clave": clave}).status_code  # noqa: E731
+    assert [ingresar("mal") for _ in range(9)] == [401] * 9 and ingresar(datos["clave"]) == 200     # al acertar vuelve a cero
+    assert [ingresar("mal") for _ in range(10)] == [401] * 10
+    assert ingresar(datos["clave"]) == ingresar("mal") == 429
+    assert cliente.get("/yo", headers=h).status_code == 200                                         # las sesiones abiertas siguen
+    with db.escribir() as con:
+        con.execute(update(t.intento).values(desde="2020-01-01T00:00:00+00:00"))
+    assert ingresar(datos["clave"]) == 200
+
+
+def test_pedidos_a_la_vez_no_se_pisan(cliente, cuenta):
+    from concurrent.futures import ThreadPoolExecutor
+    h, datos = cuenta
+    ids = [m["id"] for m in cliente.get(f"/carreras/{SISTEMAS}/materias").json()][:16]
+    with ThreadPoolExecutor(8) as hilos:
+        r = list(hilos.map(lambda i: cliente.put(f"/yo/materias/{i}", headers=h, json={"estado": "aprobada"}).status_code, ids))
+        altas = list(hilos.map(lambda _: cliente.post("/auth/registro", json={**datos, "email": "a.la.vez@example.com"}).status_code, range(6)))
+    assert r == [200] * 16 and set(cliente.get("/yo", headers=h).json()["materias"]) == set(ids)
+    assert sorted(altas) == [201] + [409] * 5
+
+
+def test_foto_grande_y_textos_con_simbolos(cliente, cuenta):
+    h, _ = cuenta
+    foto = "data:image/jpeg;base64," + "A" * 280_000
+    assert cliente.put("/yo/foto", headers=h, json={"foto": foto}).status_code == 200
+    assert cliente.patch("/yo", headers=h, json={"nombre": "Ñandú 🎓 O'Neil"}).json()["nombre"] == "Ñandú 🎓 O'Neil"
+    assert cliente.get("/yo", headers=h).json()["foto"] == foto
+
+
+def test_el_acento_en_el_email_no_es_la_misma_cuenta(cliente, cuenta):
+    _, datos = cuenta
+    otro = datos["email"].replace("ana", "aná")
+    assert cliente.post("/auth/login", json={"email": otro, "clave": datos["clave"]}).status_code == 401
+    assert cliente.post("/auth/login", json={"email": datos["email"].upper(), "clave": datos["clave"]}).status_code == 200
+
+
+def test_la_web_y_la_api_salen_de_la_misma_direccion(cliente):
+    r = cliente.get("/")
+    assert r.status_code == 200 and "<!doctype html>" in r.text.lower() and r.headers["X-Frame-Options"] == "DENY"
+    assert cliente.get("/js/app.js").status_code == 200 and cliente.get("/docs").status_code == 200
+    assert cliente.get("/../src/api/config.py").status_code == cliente.get("/.env").status_code == 404

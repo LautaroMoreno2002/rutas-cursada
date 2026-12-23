@@ -1,6 +1,5 @@
 """El scraping usa los scripts reales; acá se reemplaza solo la red (requests.get) y,
 para el período, la lectura del PDF (no hay un PDF real en los tests)."""
-import json
 import time
 
 import pytest
@@ -59,11 +58,17 @@ def red_falsa(monkeypatch):
     return estado
 
 
+def guardado():
+    """Lo que hay en la base: (carreras, oferta)."""
+    from api import datos
+    return datos.carreras(), datos.oferta()
+
+
 def esperar(cliente, tipo, segundos=20):
     time.sleep(0.1)
     fin = time.time() + segundos
     while time.time() < fin:
-        e = cliente.get("/scraping/estado").json().get(tipo, {})
+        e = cliente.get("/scraping/estado", headers=H).json().get(tipo, {})
         if e.get("estado") in ("ok", "error"):
             return e
         time.sleep(0.1)
@@ -96,29 +101,30 @@ def test_scraping_carreras_con_los_scripts(cliente, red_falsa):
     e = esperar(cliente, "carreras")
     assert e["estado"] == "ok", e
     assert "37 materias, 2 itinerarios" in e["log"]       # salida del propio script
+    assert "log" not in cliente.get("/scraping/estado").json()["carreras"]      # sin el token no se muestra
     assert cliente.get("/carreras/licenciatura-en-sistemas").json()["titulo"] == "Licenciado/a en Sistemas"
 
 
-def test_carreras_sin_plan_no_pisan_los_datos(cliente, red_falsa, datos_dir):
-    antes = (datos_dir / "carreras.json").read_text(encoding="utf-8")
+def test_carreras_sin_plan_no_pisan_los_datos(cliente, red_falsa):
+    antes = guardado()[0]
     red_falsa["pagina"] = "<html><body>Sitio en mantenimiento</body></html>"
     cliente.post("/scraping/carreras", headers=H, json={"filtro": "sistemas",
                                                         "url_carreras": "https://www.ungs.edu.ar/carreras"})
     e = esperar(cliente, "carreras")
     assert e["estado"] == "error" and "no se modificó" in e["mensaje"]
-    assert (datos_dir / "carreras.json").read_text(encoding="utf-8") == antes
+    assert guardado()[0] == antes
     assert len(cliente.get("/carreras/licenciatura-en-sistemas/materias").json()) == 37
 
 
 # ------------------------------------------------------------------ #
 # Período
 # ------------------------------------------------------------------ #
-def test_periodo_completo_y_pdf_sin_cambios(cliente, red_falsa, datos_dir):
+def test_periodo_completo_y_pdf_sin_cambios(cliente, red_falsa):
     r = cliente.post("/scraping/periodo", headers=H, json={"url_pdf": PDF_URL})
     assert r.status_code == 202
     e = esperar(cliente, "periodo")
     assert e["estado"] == "ok", e
-    meta = json.loads((datos_dir / "periodo_meta.json").read_text())
+    meta = cliente.get("/oferta/periodo").json()
     assert (meta["anio"], meta["semestre"]) == (2026, 2) and len(meta["sha256"]) == 64
     assert cliente.get("/oferta", params={"q": "programacion iii"}).json()
 
@@ -128,8 +134,8 @@ def test_periodo_completo_y_pdf_sin_cambios(cliente, red_falsa, datos_dir):
     assert e["estado"] == "ok" and "no cambió" in e["mensaje"]
 
 
-def test_periodo_vacio_o_incompleto_no_pisa_la_oferta(cliente, red_falsa, datos_dir):
-    antes = len(json.loads((datos_dir / "periodo_con_materias.json").read_text(encoding="utf-8")))
+def test_periodo_vacio_o_incompleto_no_pisa_la_oferta(cliente, red_falsa):
+    antes = len(guardado()[1])
 
     red_falsa["pdf"] = b"%PDF-1.4 version 2"
     red_falsa["filas"] = filas_oferta()[:3]           # solo encabezados: 0 actividades
@@ -142,14 +148,13 @@ def test_periodo_vacio_o_incompleto_no_pisa_la_oferta(cliente, red_falsa, datos_
     cliente.post("/scraping/periodo", headers=H, json={"url_pdf": PDF_URL})
     e = esperar(cliente, "periodo")
     assert e["estado"] == "error" and "incompleta" in e["mensaje"]
-    assert len(json.loads((datos_dir / "periodo_con_materias.json").read_text(encoding="utf-8"))) == antes
-    assert not (datos_dir / "periodo_con_materias.nuevo.json").exists()
+    assert len(guardado()[1]) == antes
 
     # con forzar=true se acepta igual
     cliente.post("/scraping/periodo", headers=H, json={"url_pdf": PDF_URL, "forzar": True})
     e = esperar(cliente, "periodo")
     assert e["estado"] == "ok", e
-    assert len(json.loads((datos_dir / "periodo_con_materias.json").read_text(encoding="utf-8"))) < antes
+    assert len(guardado()[1]) < antes
 
     # se deja la oferta completa para el resto de los tests
     red_falsa["pdf"], red_falsa["filas"] = b"%PDF-1.4 version 4", filas_oferta()
@@ -167,3 +172,29 @@ def test_inferir_periodo():
     from api.scraping import inferir_periodo
     assert inferir_periodo(PDF_URL) == (2026, 2)
     assert inferir_periodo("Oferta Académica - Primer Semestre 2027") == (2027, 1)
+
+
+def test_un_json_nuevo_se_carga_y_el_mismo_no_pisa_la_base(cliente, admin):
+    """Correr un script a mano (o un git pull) cambia el archivo. Si es el mismo, queda lo que haya en la base."""
+    import json
+
+    from api import config, datos
+    original = config.PERIODO_JSON.read_text(encoding="utf-8")
+    try:
+        config.PERIODO_JSON.write_text(json.dumps(json.loads(original)[:3]), encoding="utf-8")
+        datos.preparar()
+        datos._memoria["revisado"] = 0.0
+        assert len(cliente.get("/oferta").json()) <= 3
+    finally:
+        config.PERIODO_JSON.write_text(original, encoding="utf-8")
+        datos.preparar()
+        datos._memoria["revisado"] = 0.0
+    completa = len(cliente.get("/oferta").json())
+    assert completa > 3
+    with datos.cambiar() as con:
+        datos.guardar_oferta(con, json.loads(original)[:5])
+    datos._vistos.clear()           # como si se reiniciara
+    datos.preparar()
+    assert len(cliente.get("/oferta").json()) < completa
+    with datos.cambiar() as con:
+        datos.guardar_oferta(con, json.loads(original))

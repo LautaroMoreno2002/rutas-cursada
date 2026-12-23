@@ -1,8 +1,11 @@
-"""Datos del usuario guardados en JSON: un archivo por usuario en data/usuarios/<id>.json
-y las reseñas de aulas/comisiones en data/resenas.json."""
+"""Datos del estudiante: su cuenta, sesiones, materias y rutas, y las reseñas de aulas y comisiones.
+
+El resto de la API trabaja con un dict por usuario. Acá se arma a partir de las tablas y, después de
+un cambio, se guarda solo lo que cambió (ver `modificar`)."""
 from __future__ import annotations
 
-import re
+import copy
+import json
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -10,8 +13,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
-from api import almacen, config
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.exc import IntegrityError
+
+from api import config, datos
 from api.planificador import Fija, Preferencias
+from db import db, tablas as t
 
 ESTADOS = Literal["aprobada", "regular", "cursando", "libre"]
 
@@ -48,7 +55,7 @@ class MateriaUsuario(BaseModel):
     nota: float | None = Field(None, ge=0, le=10)
     anio: int | None = Field(None, ge=1990, le=2100)
     semestre: int | None = Field(None, ge=1, le=2)
-    comision: str | None = None
+    comision: str | None = Field(None, max_length=300)
 
     @model_validator(mode="after")
     def _aprobar(self):
@@ -78,10 +85,9 @@ class RutaCambios(BaseModel):
 
 
 class ResenaNueva(BaseModel):
-    usuario_id: str | None = None
     carrera_id: str | None = None
-    materia_id: str | None = None
-    comision: str | None = None
+    materia_id: str | None = Field(None, max_length=150)
+    comision: str | None = Field(None, max_length=300)
     aula: str | None = Field(None, max_length=60)
     puntaje: int = Field(ge=1, le=5)
     comentario: str | None = Field(None, max_length=2000)
@@ -90,75 +96,125 @@ class ResenaNueva(BaseModel):
 # ------------------------------------------------------------------ #
 # Usuarios
 # ------------------------------------------------------------------ #
-_ID = re.compile(r"^[a-f0-9]{8,32}$")
-emails = threading.Lock()   # evita dos cuentas con el mismo email si se registran a la vez
+class EmailRepetido(Exception):
+    pass
 
 
-def _ruta(uid: str):
-    if not _ID.match(uid):
+_COLUMNAS = [c.name for c in t.usuario.columns if c.name != "id"]
+_DETALLE = ("estado", "nota", "anio", "semestre", "comision")        # de cada materia
+
+
+def _leer(con, uid: str, para_cambiar: bool = False) -> dict | None:
+    """{**columnas, sesiones: {huella: vence}, materias: {id: {estado, ...}}, rutas: {carrera: {elegida, lista}}}"""
+    consulta = select(t.usuario).where(t.usuario.c.id == uid)
+    fila = con.execute(consulta.with_for_update() if para_cambiar else consulta).mappings().first()
+    if not fila:
         return None
-    return config.USUARIOS_DIR / f"{uid}.json"
+    u = dict(fila)
+    u["sesiones"] = dict(con.execute(select(t.sesion.c.huella, t.sesion.c.vence).where(t.sesion.c.usuario_id == uid)).all())
+    u["materias"] = {f["materia_id"]: {k: f[k] for k in _DETALLE} for f in
+                     con.execute(select(t.usuario_materia).where(t.usuario_materia.c.usuario_id == uid)).mappings()}
+    u["rutas"] = {}
+    for f in con.execute(select(t.ruta).where(t.ruta.c.usuario_id == uid).order_by(t.ruta.c.orden)).mappings():
+        r = u["rutas"].setdefault(f["carrera_id"], {"elegida": None, "lista": []})
+        r["lista"].append({k: f[k] for k in ("id", "nombre", "preferencias", "materias", "guardado_en")})
+        if f["elegida"]:
+            r["elegida"] = f["id"]
+    return u
 
 
-def _todos() -> list[dict]:
-    return [almacen.leer(a, {}) for a in config.USUARIOS_DIR.glob("*.json")] if config.USUARIOS_DIR.exists() else []
+def _filas(u: dict) -> dict:
+    """Las filas de cada tabla que depende del usuario: {tabla: {clave: fila}}."""
+    return {
+        t.sesion: {(h,): {"huella": h, "vence": v} for h, v in (u.get("sesiones") or {}).items()},
+        t.usuario_materia: {(m,): {"materia_id": m, **{k: d.get(k) for k in _DETALLE}} for m, d in (u.get("materias") or {}).items()},
+        t.ruta: {(c, r["id"]): {"carrera_id": c, "id": r["id"], "orden": i, "elegida": r["id"] == rs["elegida"], "nombre": r["nombre"],
+                                "preferencias": r.get("preferencias"), "materias": r.get("materias") or [],
+                                "guardado_en": r.get("guardado_en")}
+                 for c, rs in (u.get("rutas") or {}).items() for i, r in enumerate(rs["lista"])},
+    }
+
+
+_CLAVES = {t.sesion: ("huella",), t.usuario_materia: ("materia_id",), t.ruta: ("carrera_id", "id")}
+
+
+def _guardar(con, antes: dict, u: dict) -> None:
+    """Escribe solo las diferencias entre `antes` y `u`."""
+    uid = u["id"]
+    cambios = {k: u.get(k) for k in _COLUMNAS if u.get(k) != antes.get(k)}
+    if cambios:
+        con.execute(update(t.usuario).where(t.usuario.c.id == uid).values(cambios))
+    viejas = _filas(antes)
+    for tabla, nuevas in _filas(u).items():
+        for clave in [k for k, f in viejas[tabla].items() if nuevas.get(k) != f]:
+            con.execute(delete(tabla).where(tabla.c.usuario_id == uid, *(tabla.c[n] == v for n, v in zip(_CLAVES[tabla], clave))))
+        agregar = [{"usuario_id": uid, **f} for k, f in nuevas.items() if viejas[tabla].get(k) != f]
+        if agregar:
+            con.execute(insert(tabla), agregar)
+
+
+def _agregar(con, u: dict) -> None:
+    con.execute(insert(t.usuario).values({"id": u["id"], **{k: u.get(k) for k in _COLUMNAS}}))
+    _guardar(con, {**u, "sesiones": {}, "materias": {}, "rutas": {}}, u)
 
 
 def cantidad() -> int:
-    return len(_todos())
+    with db.leer() as con:
+        return con.execute(select(func.count()).select_from(t.usuario)).scalar()
 
 
 def por_email(email: str) -> dict | None:
-    """Solo cuentas con contraseña: ignora los usuarios de versiones anteriores, que no tenían."""
-    return next((u for u in _todos() if u.get("clave") and (u.get("email") or "") == email.lower()), None)
+    with db.leer() as con:
+        uid = con.execute(select(t.usuario.c.id).where(t.usuario.c.email == email.lower())).scalar()
+        return _leer(con, uid) if uid else None
 
 
 def publico(u: dict) -> dict:
     """Lo que ve el propio usuario: todo menos la contraseña, las sesiones y el código para recuperarla.
     De las rutas va solo cuál eligió: el detalle se pide aparte."""
-    res = {k: v for k, v in u.items() if k not in ("clave", "sesiones", "recuperar", "planes")}
-    carreras = {*(u.get("rutas") or {}), *(u.get("planes") or {})}
-    res["rutas"] = {c: r["elegida"] for c in carreras if (r := rutas(u, c))["lista"]}
+    res = {k: v for k, v in u.items() if k not in ("clave", "sesiones", "recuperar")}
+    res["rutas"] = {c: r["elegida"] for c, r in u["rutas"].items() if r["lista"]}
     return res
 
 
 def obtener(uid: str) -> dict | None:
-    ruta = _ruta(uid)
-    return almacen.leer(ruta) if ruta else None
+    with db.leer() as con:
+        return _leer(con, uid)
 
 
-def crear(datos: UsuarioNuevo, clave_cifrada: str) -> dict | None:
+def crear(nuevo: UsuarioNuevo, clave_cifrada: str) -> dict | None:
     """Devuelve None si el email ya está registrado."""
-    with emails:
-        if por_email(datos.email):
-            return None
-        u = {"id": uuid.uuid4().hex[:12], **datos.model_dump(), "email": datos.email.lower(), "clave": clave_cifrada,
-             "foto": None, "materias": {}, "sesiones": {}, "creado_en": ahora(), "actualizado_en": ahora()}
-        almacen.escribir(_ruta(u["id"]), u)
+    u = {"id": uuid.uuid4().hex[:12], **nuevo.model_dump(), "email": nuevo.email.lower(), "clave": clave_cifrada,
+         "foto": None, "anios_regularidad": None, "recuperar": None, "materias": {}, "sesiones": {}, "rutas": {},
+         "creado_en": ahora(), "actualizado_en": ahora()}
+    try:
+        with db.escribir() as con:
+            _agregar(con, u)
+    except IntegrityError:      # el email es único en la base
+        return None
     return u
 
 
 def modificar(uid: str, cambio) -> dict | None:
-    """`cambio(usuario)` modifica el dict en el lugar."""
-    ruta = _ruta(uid)
-    if not ruta or not ruta.exists():
-        return None
-
-    def aplicar(u):
-        cambio(u)
-        u["actualizado_en"] = ahora()
-        return u
-
-    return almacen.actualizar(ruta, aplicar)
+    """`cambio(usuario)` modifica el dict en el lugar. La fila queda reservada hasta terminar, así dos pedidos
+    a la vez no se pisan. EmailRepetido si el email nuevo ya es de otra cuenta."""
+    try:
+        with db.escribir() as con:
+            u = _leer(con, uid, para_cambiar=True)
+            if not u:
+                return None
+            antes = copy.deepcopy(u)
+            cambio(u)
+            u["actualizado_en"] = ahora()
+            _guardar(con, antes, u)
+            return u
+    except IntegrityError as e:
+        raise EmailRepetido from e
 
 
 def borrar(uid: str) -> bool:
-    ruta = _ruta(uid)
-    if not ruta or not ruta.exists():
-        return False
-    with almacen.lock(ruta):
-        ruta.unlink()
-    return True
+    with db.escribir() as con:
+        return bool(con.execute(delete(t.usuario).where(t.usuario.c.id == uid)).rowcount)
 
 
 def cursadas(u: dict) -> set[str]:
@@ -175,10 +231,7 @@ MAX_RUTAS = 20
 
 def rutas(u: dict, carrera_id: str) -> dict:
     """{"elegida": id, "lista": [{id, nombre, preferencias, materias, guardado_en}]}"""
-    if carrera_id in (u.get("rutas") or {}):
-        return u["rutas"][carrera_id]
-    anterior = (u.get("planes") or {}).get(carrera_id)      # antes había un solo plan por carrera
-    return {"elegida": "1", "lista": [{"id": "1", "nombre": "Mi plan", **anterior}]} if anterior else {"elegida": None, "lista": []}
+    return u["rutas"].get(carrera_id) or {"elegida": None, "lista": []}
 
 
 def cambiar_rutas(uid: str, carrera_id: str, cambio) -> dict:
@@ -186,8 +239,7 @@ def cambiar_rutas(uid: str, carrera_id: str, cambio) -> dict:
     def aplicar(u):
         r = rutas(u, carrera_id)
         cambio(r)
-        u.setdefault("rutas", {})[carrera_id] = r
-        (u.get("planes") or {}).pop(carrera_id, None)
+        u["rutas"][carrera_id] = r
 
     return modificar(uid, aplicar)
 
@@ -213,27 +265,60 @@ def notas(u: dict, ids) -> dict:
 # Reseñas
 # ------------------------------------------------------------------ #
 def listar_resenas(**filtros) -> list[dict]:
-    res = almacen.leer(config.RESENAS_JSON, []) or []
+    """Sin decir de quién es cada una."""
+    consulta = select(*(c for c in t.resena.columns if c.name != "usuario_id")).order_by(t.resena.c.creado_en, t.resena.c.id)
     for campo, valor in filtros.items():
         if valor is not None:
-            res = [r for r in res if str(r.get(campo) or "").lower() == str(valor).lower()]
-    return res
+            consulta = consulta.where(func.lower(t.resena.c[campo]) == valor.lower())
+    with db.leer() as con:
+        return [dict(f) for f in con.execute(consulta).mappings()]
 
 
-def crear_resena(datos: ResenaNueva) -> dict:
-    r = {"id": uuid.uuid4().hex[:12], **datos.model_dump(), "creado_en": ahora()}
-    almacen.actualizar(config.RESENAS_JSON, lambda lista: (lista or []) + [r], defecto=[])
+def crear_resena(nueva: ResenaNueva, uid: str) -> dict:
+    r = {"id": uuid.uuid4().hex[:12], **nueva.model_dump(), "creado_en": ahora()}
+    with db.escribir() as con:
+        con.execute(insert(t.resena).values(usuario_id=uid, **r))
     return r
 
 
-def borrar_resena(rid: str) -> bool:
-    borrada = False
+def borrar_resena(rid: str, uid: str) -> bool:
+    """Solo las propias."""
+    with db.escribir() as con:
+        return bool(con.execute(delete(t.resena).where(t.resena.c.id == rid, t.resena.c.usuario_id == uid)).rowcount)
 
-    def quitar(lista):
-        nonlocal borrada
-        nueva = [r for r in (lista or []) if r.get("id") != rid]
-        borrada = len(nueva) != len(lista or [])
-        return nueva
 
-    almacen.actualizar(config.RESENAS_JSON, quitar, defecto=[])
-    return borrada
+# ------------------------------------------------------------------ #
+# Cuentas de la versión anterior, que guardaba un archivo JSON por usuario
+# ------------------------------------------------------------------ #
+def importar_json() -> int:
+    """Pasa a la base las cuentas y reseñas de src/data, una sola vez. No borra los archivos.
+    Solo con SQLite: así las cuentas de prueba de una PC no terminan en la base de internet."""
+    if db.motor().dialect.name != "sqlite":
+        return 0
+    archivos = sorted(config.USUARIOS_DIR.glob("*.json"))
+    if not (archivos or config.RESENAS_JSON.exists()) or datos.leer_dato("json_importado"):
+        return 0
+    n, ids = 0, set()
+    try:
+        with db.escribir() as con:
+            con.execute(insert(t.dato).values(clave="json_importado", valor=ahora()))
+            ya = set(con.execute(select(t.usuario.c.email)).scalars())
+            for a in archivos:
+                u = json.loads(a.read_text(encoding="utf-8"))
+                email = (u.get("email") or "").lower()
+                if not u.get("clave") or not email or email in ya:      # las primeras cuentas no tenían contraseña
+                    continue
+                rutas_ = {c: {"elegida": "1", "lista": [{"id": "1", "nombre": "Mi plan", **p}]}         # antes, un plan por carrera
+                          for c, p in (u.get("planes") or {}).items()} | (u.get("rutas") or {})
+                _agregar(con, {**u, "email": email, "rutas": rutas_, "carreras": u.get("carreras") or [],
+                               "preferencias": u.get("preferencias") or {}})
+                ya.add(email)
+                ids.add(u["id"])
+                n += 1
+            for r in json.loads(config.RESENAS_JSON.read_text(encoding="utf-8")) if config.RESENAS_JSON.exists() else []:
+                con.execute(insert(t.resena).values({c.name: r.get(c.name) for c in t.resena.columns}
+                                                    | {"usuario_id": r.get("usuario_id") if r.get("usuario_id") in ids else None}))
+    except IntegrityError:
+        if not datos.leer_dato("json_importado"):       # si no, lo hizo otro proceso a la vez
+            raise
+    return n

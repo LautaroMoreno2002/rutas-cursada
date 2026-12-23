@@ -15,17 +15,19 @@ from __future__ import annotations
 
 import importlib.util
 import io
-import os
+import json
 import re
 import sys
+import tempfile
 import threading
 import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urljoin
 
-from api import almacen, config
-from api.datos import id_carrera
+from api import config, datos
 from api.normalizacion import clave
+from db import db
 
 _en_curso: dict[str, threading.Thread] = {}
 _lock = threading.Lock()
@@ -66,15 +68,12 @@ _stdout = _StdoutPorHilo(sys.stdout)
 
 
 def _guardar_estado(tipo: str, **campos):
-    def aplicar(estado):
-        estado = estado or {}
-        estado[tipo] = {**estado.get(tipo, {}), **campos}
-        return estado
-    almacen.actualizar(config.SCRAPING_ESTADO_JSON, aplicar, defecto={})
+    with db.escribir() as con:
+        datos.guardar_dato(con, f"scraping:{tipo}", {**datos.leer_dato(f"scraping:{tipo}", {}, con), **campos})
 
 
 def estado() -> dict:
-    est = almacen.leer(config.SCRAPING_ESTADO_JSON, {}) or {}
+    est = {tipo: e for tipo in ("carreras", "periodo") if (e := datos.leer_dato(f"scraping:{tipo}"))}
     for tipo, hilo in list(_en_curso.items()):
         if hilo.is_alive() and tipo in est:
             buf = _stdout.buffers.get(hilo.ident)
@@ -140,18 +139,11 @@ def trabajo_carreras(filtro: str | None = None, url_carreras: str | None = None)
     fallidas = [c.get("carrera", "?") for c in nuevas if not valida(c)]
     if not buenas:
         raise ValueError(f"Ninguna carrera trajo plan de estudios ({len(nuevas)} intentadas): "
-                         "no se modificó carreras.json. ¿Cambió el HTML de la UNGS?")
-
-    def combinar(actuales):
-        por_id = {id_carrera(c): c for c in (actuales or [])}
-        for c in buenas:
-            por_id[id_carrera(c)] = c
-        for c in nuevas:  # las fallidas solo se agregan si no había nada antes
-            por_id.setdefault(id_carrera(c), c)
-        return list(por_id.values())
-
-    total = almacen.actualizar(config.CARRERAS_JSON, combinar, defecto=[])
-    msg = f"{len(buenas)} carrera(s) actualizadas; {len(total)} en total en {config.CARRERAS_JSON.name}"
+                         "no se modificó nada. ¿Cambió el HTML de la UNGS?")
+    with datos.cambiar() as con:
+        datos.guardar_carreras(con, buenas)
+        datos.guardar_carreras(con, nuevas, solo_si_falta=True)     # las fallidas, solo si no había nada antes
+    msg = f"{len(buenas)} carrera(s) actualizadas; {len(datos.carreras())} en total"
     if fallidas:
         msg += f". Sin cambios por error en: {', '.join(fallidas)}"
     return msg
@@ -206,14 +198,17 @@ MINIMO_RELATIVO = 0.5
 
 def trabajo_periodo(url_pdf: str | None = None, url_periodo: str | None = None,
                     anio: int | None = None, semestre: int | None = None, forzar: bool = False) -> str:
-    ext = cargar_script("extractor-periodo")
-    lector = cargar_script("leer-periodo")
-    pdf = config.DATA_DIR / "periodo.pdf"
-    xlsx = config.DATA_DIR / "periodo.xlsx"
-    temporal = config.DATA_DIR / "periodo_con_materias.nuevo.json"
-    # Rutas absolutas para que los scripts escriban en src/data aunque la API corra desde otra carpeta.
-    # leer-periodo.py escribe primero en un temporal: periodo_con_materias.json solo se
-    # reemplaza si el resultado es válido.
+    with tempfile.TemporaryDirectory(prefix="oferta-") as carpeta:      # los archivos intermedios no se guardan
+        return _procesar_periodo(Path(carpeta), url_pdf, url_periodo, anio, semestre, forzar)
+
+
+def _procesar_periodo(carpeta: Path, url_pdf, url_periodo, anio, semestre, forzar) -> str:
+    try:
+        ext = cargar_script("extractor-periodo")
+        lector = cargar_script("leer-periodo")
+    except ModuleNotFoundError as e:
+        raise ValueError(f"Falta {e.name}: para leer el PDF hay que instalar requirements-dev.txt") from e
+    pdf, xlsx, temporal = carpeta / "periodo.pdf", carpeta / "periodo.xlsx", carpeta / "oferta.json"
     ext.PERIODO_EXCEL_FILENAME = lector.PERIODO_EXCEL_FILENAME = str(xlsx)
     lector.PERIODO_CON_MATERIAS_FILENAME = str(temporal)
 
@@ -225,35 +220,27 @@ def trabajo_periodo(url_pdf: str | None = None, url_periodo: str | None = None,
         if not url_pdf:
             raise ValueError("No se encontró el PDF de la oferta en la página. Pasalo con url_pdf.")
     print(f"📄 Usando {url_pdf}")
-    os.makedirs(config.DATA_DIR, exist_ok=True)
     ext.descargar_pdf(url_pdf, str(pdf))
     if not pdf.exists() or pdf.stat().st_size == 0:
         raise ValueError(f"No se pudo descargar el PDF: {url_pdf}")
 
-    meta_anterior = almacen.leer(config.PERIODO_META_JSON, {}) or {}
-    huella = _sha256(pdf)
-    if not forzar and huella == meta_anterior.get("sha256") and config.PERIODO_JSON.exists():
+    huella, anteriores = _sha256(pdf), len(datos.oferta())
+    if not forzar and anteriores and huella == datos.periodo_actual().get("sha256"):
         return "El PDF no cambió desde la última vez: no se reprocesó (usá forzar=true para hacerlo igual)"
 
     ext.convertir_pdf_a_xlsx(str(pdf))
-    if temporal.exists():
-        temporal.unlink()
     lector.leer_periodo()
-    nuevas = almacen.leer(temporal, []) or []
-    anteriores = almacen.leer(config.PERIODO_JSON, []) or []
-    try:
-        if not nuevas:
-            raise ValueError("El PDF no produjo ninguna actividad: se conserva la oferta anterior")
-        if not forzar and anteriores and len(nuevas) < MINIMO_RELATIVO * len(anteriores):
-            raise ValueError(f"La oferta nueva tiene {len(nuevas)} actividades contra {len(anteriores)} de la "
-                             "anterior: parece incompleta y no se reemplazó (usá forzar=true si es correcta)")
-        os.replace(temporal, config.PERIODO_JSON)
-    finally:
-        if temporal.exists():
-            temporal.unlink()
+    nuevas = json.loads(temporal.read_text(encoding="utf-8")) if temporal.exists() else []
+    if not nuevas:
+        raise ValueError("El PDF no produjo ninguna actividad: se conserva la oferta anterior")
+    if not forzar and len(nuevas) < MINIMO_RELATIVO * anteriores:
+        raise ValueError(f"La oferta nueva tiene {len(nuevas)} actividades contra {anteriores} de la "
+                         "anterior: parece incompleta y no se reemplazó (usá forzar=true si es correcta)")
 
     a, s = inferir_periodo(url_pdf)
     meta = {"anio": anio or a or None, "semestre": semestre or s or None, "url_pdf": url_pdf,
             "sha256": huella, "actualizado_en": _ahora()}
-    almacen.escribir(config.PERIODO_META_JSON, meta)
-    return f"{len(nuevas)} actividades guardadas en {config.PERIODO_JSON.name} (período {meta['anio']}-{meta['semestre']})"
+    with datos.cambiar() as con:
+        n = datos.guardar_oferta(con, nuevas)
+        datos.guardar_periodo(con, meta)
+    return f"{n} actividades guardadas (período {meta['anio']}-{meta['semestre']})"

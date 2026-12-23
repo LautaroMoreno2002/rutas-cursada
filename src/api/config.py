@@ -25,11 +25,15 @@ DATA_DIR = _ruta("DATA_DIR", "data")
 CARRERAS_JSON = _ruta("CARRERAS_FILENAME", "data/carreras.json")
 PERIODO_JSON = _ruta("PERIODO_CON_MATERIAS_FILENAME", "data/periodo_con_materias.json")
 
-# Archivos propios de la API (datos que se guardan)
+# A qué año y semestre corresponde esa oferta
 PERIODO_META_JSON = DATA_DIR / "periodo_meta.json"
+
+# Donde guardaba las cuentas la versión anterior: si están, se pasan a la base (usuarios.importar_json)
 USUARIOS_DIR = DATA_DIR / "usuarios"
 RESENAS_JSON = DATA_DIR / "resenas.json"
-SCRAPING_ESTADO_JSON = DATA_DIR / "scraping_estado.json"
+
+# La web
+WEB_DIR = RAIZ / "maqueta"
 
 SCRAPPER_DIR = SRC / "scrapper"
 

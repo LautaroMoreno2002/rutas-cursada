@@ -1,5 +1,8 @@
 """Los tests usan una carpeta de datos temporal generada con los propios scripts
-(tests/fixtures/generar_datos_ejemplo.py), así nunca tocan src/data."""
+(tests/fixtures/generar_datos_ejemplo.py), así nunca tocan src/data.
+
+Usan SQLite. Para probar con otra base (se borra todo lo que tenga):
+    TEST_DATABASE_URL=mysql://usuario:clave@localhost/pruebas python -m pytest"""
 import os
 import sys
 import tempfile
@@ -11,6 +14,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 DATOS = Path(tempfile.mkdtemp(prefix="rutas-test-"))
 
 # Antes de importar la API: config lee estas variables al cargarse
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", "")
 os.environ["DATA_DIR"] = str(DATOS)
 os.environ["CARRERAS_FILENAME"] = str(DATOS / "carreras.json")
 os.environ["PERIODO_CON_MATERIAS_FILENAME"] = str(DATOS / "periodo_con_materias.json")
@@ -27,12 +31,19 @@ def cliente():
     from fastapi.testclient import TestClient
 
     from api.main import app
-    return TestClient(app)
+    from db import db
+    from db.tablas import metadata
+    metadata.drop_all(db.motor())
+    metadata.create_all(db.motor())
+    with TestClient(app) as c:
+        yield c
 
 
-@pytest.fixture(scope="session")
-def datos_dir():
-    return DATOS
+@pytest.fixture
+def admin(monkeypatch):
+    """Header de administración, con el token configurado."""
+    monkeypatch.setenv("ADMIN_TOKEN", "token-de-prueba")
+    return {"X-Admin-Token": "token-de-prueba"}
 
 
 PENDIENTES_LAUTARO = [
