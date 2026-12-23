@@ -34,13 +34,13 @@ const Datos = (() => {
     return r;
   }
   const mensajeValidacion = (d) => ({
-    email: "Revisá el email.", nombre: "Completá tu nombre.", carreras: "Elegí al menos una carrera.",
+    email: "Revisá el email.", nombre: "Completá el nombre.", carreras: "Elegí al menos una carrera.",
     clave: "La contraseña tiene que tener entre 8 y 128 caracteres.", nueva: "La contraseña tiene que tener entre 8 y 128 caracteres.",
     foto: "La imagen es demasiado grande.",
   }[d.loc?.[1]] || `${d.msg}.`);
   const json = async (...args) => (await pedir(...args)).json();
   const de = (id) => `/carreras/${encodeURIComponent(id)}`;
-  const plan = (id) => `/yo/planes/${encodeURIComponent(id)}`;
+  const rutas = (id, ruta) => `/yo/rutas/${encodeURIComponent(id)}${ruta ? `/${encodeURIComponent(ruta)}` : ""}`;
   const entrar = async (ruta, cuerpo, metodo) => {
     const r = await json(ruta, cuerpo, metodo);
     guardarToken(r.token);
@@ -72,11 +72,13 @@ const Datos = (() => {
     guardarMateria: (id, m) => json(`/yo/materias/${encodeURIComponent(id)}`, m, "PUT"),
     aprobarRegularizadas: (carrera_id) => json("/yo/aprobadas", { carrera_id }, "PUT"),
     avance: () => json("/yo/avance"),
-    // ---- mi plan: { preferencias, materias: [{ id, anio, semestre, comision }] }
-    plan: (id) => json(plan(id)),
-    guardarPlan: (id, p) => json(plan(id), p, "PUT"),
-    borrarPlan: (id) => pedir(plan(id), undefined, "DELETE"),
-    excelDelPlan: async (id) => (await pedir(`${plan(id)}/excel`)).blob(),
+    // ---- mis rutas: { nombre, preferencias, materias: [{ id, anio, semestre, comision }] }. `ruta`: su id o "elegida"
+    ruta: (id, ruta) => json(rutas(id, ruta)),
+    crearRuta: (id, r) => json(rutas(id), r),
+    cambiarRuta: (id, ruta, cambios) => json(rutas(id, ruta), cambios, "PUT"),
+    elegirRuta: (id, ruta) => json(`${rutas(id, ruta)}/elegir`, undefined, "PUT"),
+    borrarRuta: (id, ruta) => pedir(rutas(id, ruta), undefined, "DELETE"),
+    excelDeRuta: async (id, ruta) => (await pedir(`${rutas(id, ruta)}/excel`)).blob(),
     // ---- carreras y oferta
     periodo: () => json("/oferta/periodo"),
     carreras: async () => (await json("/carreras")).map((c) => ({

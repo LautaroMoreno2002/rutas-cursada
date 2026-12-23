@@ -301,7 +301,8 @@ input[type=range] { width: 100%; accent-color: var(--ungs); }
   border: 1px solid var(--linea); background: var(--tarjeta); border-radius: 10px; padding: 10px 14px; text-align: left;
   min-width: 170px;
 }
-.camino-tab[aria-selected="true"] { border-color: var(--ungs); box-shadow: inset 0 0 0 1px var(--ungs); }
+a.camino-tab { color: inherit; text-decoration: none; }
+.camino-tab:is([aria-selected="true"], [aria-current]) { border-color: var(--ungs); box-shadow: inset 0 0 0 1px var(--ungs); }
 .camino-tab small { display: block; color: var(--suave); }
 .resumen-plan { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .linea-tiempo { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 16px; }
@@ -335,11 +336,22 @@ input[type=range] { width: 100%; accent-color: var(--ungs); }
 details.pendientes { margin-top: 12px; }
 details.pendientes summary { cursor: pointer; color: var(--ungs); font-weight: 600; font-size: 14px; }
 
-/* ---------- mi plan ---------- */
+/* ---------- mis rutas ---------- */
 .lista-materias .det .enlace, .objetivo .enlace { font-size: 13px; }
 dialog { width: min(440px, calc(100vw - 28px)); padding: 22px; color: inherit; }
 dialog::backdrop { background: rgba(10, 20, 28, .5); }
 dialog h2 { margin-bottom: 16px; }
+.centrados { justify-content: center; }
+.agregar { margin-top: 12px; }
+.siguiente { border-style: dashed; }
+.objetivo .pendientes ul { margin-top: 6px; }
+.elegir-materias { max-height: 46vh; overflow-y: auto; border: 1px solid var(--linea); border-radius: 10px; margin-bottom: 12px; }
+.elegir-materias h3 { padding: 12px 12px 6px; font-size: 13px; color: var(--suave); }
+.elegir-materias label { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; cursor: pointer; border-bottom: 1px solid var(--linea); }
+.elegir-materias label:last-child { border-bottom: 0; }
+.elegir-materias label:hover { background: var(--fondo); }
+.elegir-materias input { flex: none; margin-top: 4px; }
+.elegir-materias small { display: block; color: var(--suave); }
 .proximo { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px 28px; margin-bottom: 28px; border-left: 4px solid var(--ungs); }
 .proximo ul { flex: 1 1 320px; margin: 0; padding-left: 18px; }
 

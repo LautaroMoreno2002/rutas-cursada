@@ -45,6 +45,16 @@ const conBoton = (accion) => async (e) => {
   boton.disabled = false;
 };
 
+/** Muestra un formulario en el <dialog>. Se cierra cuando `guardar` termina bien; si falla, el motivo queda a la vista. */
+function abrirDialogo(html, guardar) {
+  const dlg = $("#dlg");
+  dlg.innerHTML = html;
+  $("[data-cancelar]", dlg).addEventListener("click", () => dlg.close());
+  alEnviar($("form", dlg), async (f) => { await guardar(f); dlg.close(); });
+  dlg.showModal();
+  return $("form", dlg);
+}
+
 /* ------------------------------------------------------------ materias cursadas */
 const esCursada = (m) => m?.estado === "aprobada" || m?.estado === "regular";
 const cursadasDe = (det) => new Set(det.plan_estudios.map((m) => m.id).filter((id) => esCursada(Estado.usuario.materias[id])));
@@ -129,10 +139,10 @@ const rutas = {
   async inicio() {
     const carreras = await listaCarreras();
     await cola;
-    // si un plan no se puede leer, la pantalla se muestra igual
-    const conPlan = Estado.usuario.carreras.filter((id) => Estado.usuario.planes?.[id]);
-    const planes = (await Promise.all(conPlan.map((id) => Datos.plan(id).then((r) => [id, r], () => null)))).filter(Boolean);
-    return { html: Vistas.inicio(carreras, Estado.usuario, planes), seccion: "inicio", montar: Vistas.inicio.montar };
+    // si una ruta no se puede leer, la pantalla se muestra igual
+    const conRuta = Estado.usuario.carreras.filter((id) => Estado.usuario.rutas[id]);
+    const elegidas = (await Promise.all(conRuta.map((id) => Datos.ruta(id, "elegida").then((r) => [id, r], () => null)))).filter(Boolean);
+    return { html: Vistas.inicio(carreras, Estado.usuario, elegidas), seccion: "inicio", montar: Vistas.inicio.montar };
   },
 
   async carrera(id, pestana = "resumen") {
@@ -256,17 +266,19 @@ const rutas = {
           calcular();
         }));
         $("#btn-excel").addEventListener("click", conBoton(async () => descargar(await Datos.excel(id, pedido), `rutas-${id}.xlsx`)));
-        $("#btn-elegir").addEventListener("click", conBoton(async () => {
-          if (Estado.usuario.planes?.[id] && !confirm("Ya tenés un plan para esta carrera. ¿Reemplazarlo por este camino?")) return;
-          await cola;     // el plan se guarda con lo último que se marcó
+        const guardarCamino = (elegir) => conBoton(async () => {
+          await cola;     // la ruta se guarda con lo último que se marcó
           const materias = res.planes[camino].semestres.flatMap((s) => s.materias.filter((m) => !m.continuacion)
             .map((m) => ({ id: m.id, anio: s.anio, semestre: s.semestre, comision: m.clave })));
           if (!materias.length) throw new Error("Este camino no tiene materias: probá con otros horarios");
-          await Datos.guardarPlan(id, { preferencias: pedido.preferencias, materias });
+          const nombre = ESTRATEGIA[res.planes[camino].estrategia] || "Mi ruta";
+          const nueva = await Datos.crearRuta(id, { nombre, preferencias: pedido.preferencias, materias, elegir });
           Estado.usuario = await Datos.yo();
-          toast("Guardamos tu plan");
-          location.hash = `#/plan/${id}`;
-        }));
+          toast(nueva.elegida ? "Guardada como tu ruta elegida" : "Ruta guardada. Ya podés modificarla");
+          location.hash = `#/rutas/${id}/${nueva.id}`;
+        });
+        $("#btn-elegir").addEventListener("click", guardarCamino(true));
+        $("#btn-modificar").addEventListener("click", guardarCamino(false));
       };
       const calcular = async (e) => {
         e?.preventDefault();
@@ -289,58 +301,108 @@ const rutas = {
     } };
   },
 
-  async plan(id) {
+  async rutas(id, cual) {
     id = await carreraConPlan(id);
     await cola;
-    const carreras = await carrerasDelSelector(id), elegir = (e) => (location.hash = `#/plan/${e.target.value}`);
-    if (!Estado.usuario.planes?.[id])
-      return { html: Vistas.sinPlan(carreras, id), seccion: "plan", montar: () => $("#sel-carrera").addEventListener("change", elegir) };
-    const [res, det, of] = await Promise.all([Datos.plan(id), detalle(id), cacheado(`of-${id}`, () => Datos.oferta(id))]);
+    const [carreras, det, periodo] = await Promise.all([carrerasDelSelector(id), detalle(id), periodoActual()]);
+    const elegirCarrera = (e) => (location.hash = `#/rutas/${e.target.value}`);
+    const inicios = [periodo, semestreSiguiente(periodo)];
+    /** Va a otra ruta (o a la elegida) con los datos del usuario al día. */
+    const abrir = async (ruta = "") => {
+      Estado.usuario = await Datos.yo();
+      const hash = `#/rutas/${id}/${ruta}`;
+      if (location.hash === hash) navegar(); else location.hash = hash;
+    };
+    const nueva = () => abrirDialogo(Vistas.nombreRuta("Mi ruta", inicios), async (f) => {
+      const inicio = inicios[+f.inicio.value];
+      const preferencias = { ...Estado.usuario.preferencias, inicio_anio: inicio.anio, inicio_semestre: inicio.semestre };
+      await abrir((await Datos.crearRuta(id, { nombre: f.nombre.value, preferencias, elegir: false })).id);
+    });
+    if (!Estado.usuario.rutas[id]) return { html: Vistas.sinRutas(carreras, id), seccion: "rutas", montar() {
+      $("#sel-carrera").addEventListener("change", elegirCarrera);
+      $("#btn-nueva").addEventListener("click", nueva);
+    } };
+
+    const pedida = Datos.ruta(id, cual || "elegida").catch((e) => {     // si la borró, muestra la elegida
+      if (e.status !== 404 || !cual) throw e;
+      return Datos.ruta(id, "elegida");
+    });
+    const [res, of] = await Promise.all([pedida, cacheado(`of-${id}`, () => Datos.oferta(id))]);
     const comisiones = new Map([...of.materias, ...of.solo_primer_semestre].map((m) => [m.id, m.comisiones]));
-    const { preferencias } = Estado.usuario.planes[id];
 
-    const montar = (actual, deshacer, materiasAntes) => {
-      $("#sel-carrera").addEventListener("change", elegir);
-      $$("[data-ir]").forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
-      $("#btn-excel").addEventListener("click", conBoton(async () => descargar(await Datos.excelDelPlan(id), `mi-plan-${id}.xlsx`)));
-      $("#btn-borrar-plan").addEventListener("click", conBoton(async () => {
-        if (!confirm("¿Borrar tu plan de esta carrera? Las materias cursadas no se tocan.")) return;
-        await Datos.borrarPlan(id);
-        Estado.usuario = await Datos.yo();
-        navegar();
-      }));
-      const guardarPlan = async (materias, antes) => {
-        const nuevo = await Datos.guardarPlan(id, { preferencias, materias }), y = scrollY;
-        if (!$("#dlg-cambiar")) return;       // mientras guardaba, se fue a otra pantalla
+    const montar = (actual, antes) => {
+      const alTocar = (sel, fn) => $(sel)?.addEventListener("click", conBoton(fn));
+      const mostrar = (nueva, materiasAntes, aviso) => {
+        if (!$("#btn-borrar-ruta")) return;       // mientras guardaba, se fue a otra pantalla
+        const y = scrollY;
         $("#contenido").classList.remove("entra");       // es la misma pantalla: no repite la animación
-        $("#contenido").innerHTML = Vistas.plan(carreras, id, nuevo, { deshacer: Boolean(antes) });
-        montar(nuevo, Boolean(antes), antes);
-        window.scrollTo(0, nuevo.avisos.length ? 0 : y);
-        toast(antes ? "Cambio guardado" : "Plan guardado");
+        $("#contenido").innerHTML = Vistas.ruta(carreras, id, nueva, { deshacer: Boolean(materiasAntes) });
+        montar(nueva, materiasAntes);
+        window.scrollTo(0, nueva.avisos.length ? 0 : y);
+        toast(aviso);
       };
-      $("#btn-aceptar")?.addEventListener("click", conBoton(() => guardarPlan(actual.materias)));
-      $("#btn-deshacer")?.addEventListener("click", conBoton(() => guardarPlan(materiasAntes)));
+      const guardarRuta = async (cambios, aviso = "Cambio guardado", materiasAntes = actual.materias) =>
+        mostrar(await Datos.cambiarRuta(id, actual.id, cambios), materiasAntes, aviso);
+      const sin = (ids) => actual.materias.filter((m) => !ids.includes(m.id));
 
-      const dlg = $("#dlg-cambiar"), semestres = [];
-      const ultimo = actual.planes[0].semestres.at(-1) || actual.inicio;
-      for (let s = actual.inicio; s.anio <= ultimo.anio + 2; s = semestreSiguiente(s)) semestres.push(s);
+      $("#sel-carrera").addEventListener("change", elegirCarrera);
+      $("#btn-nueva").addEventListener("click", nueva);
+      $$("[data-ir]").forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
+      alTocar("#btn-excel", async () => descargar(await Datos.excelDeRuta(id, actual.id), `mi-ruta-${id}.xlsx`));
+      alTocar("#btn-elegir-ruta", async () => {
+        await Datos.elegirRuta(id, actual.id);
+        await abrir(actual.id);
+        toast("Es tu ruta elegida");
+      });
+      $("#btn-nombre").addEventListener("click", () => abrirDialogo(Vistas.nombreRuta(actual.nombre), async (f) => {
+        await Datos.cambiarRuta(id, actual.id, { nombre: f.nombre.value });
+        await abrir(actual.id);
+      }));
+      alTocar("#btn-duplicar", async () => {
+        const { nombre, preferencias, materias } = actual;
+        await abrir((await Datos.crearRuta(id, { nombre, preferencias, materias, elegir: false })).id);
+        toast("Copia lista para modificar");
+      });
+      alTocar("#btn-borrar-ruta", async () => {
+        if (!confirm(`¿Borrar la ruta "${actual.nombre}"? Las materias cursadas no se tocan.`)) return;
+        await Datos.borrarRuta(id, actual.id);
+        await abrir();
+        toast("Ruta borrada");
+      });
+      alTocar("#btn-completar", () => guardarRuta({ materias: actual.materias, completar: true }, "Completamos tu ruta"));
+      alTocar("#btn-aceptar", () => guardarRuta({ materias: actual.materias }, "Ruta guardada", null));
+      alTocar("#btn-deshacer", () => guardarRuta({ materias: antes }, "Listo, volvió a como estaba", null));
+      $$("[data-sacar]").forEach((b) => b.addEventListener("click", conBoton(() => guardarRuta({ materias: sin([b.dataset.sacar]) }))));
+
+      const { semestres } = actual.planes[0];
+      $$("[data-agregar]").forEach((b) => b.addEventListener("click", () => {
+        const s = semestres[+b.dataset.agregar] || actual.proximo;
+        const donde = new Map(actual.materias.map((m) => [m.id, `${m.semestre}° ${m.anio}`]));
+        abrirDialogo(Vistas.agregarMaterias(s, donde), async (f) => {
+          const ids = $$("[name=materia]:checked", f).map((c) => c.value);
+          if (!ids.length) throw new Error("Marcá al menos una materia");
+          // van al final: si algo se superpone, queda lo que ya estaba
+          await guardarRuta({ materias: [...sin(ids), ...ids.map((x) => ({ id: x, anio: s.anio, semestre: s.semestre }))] });
+        });
+      }));
+
+      const opciones = [], ultimo = semestres.at(-1) || actual.inicio;
+      for (let s = actual.inicio; s.anio <= ultimo.anio + 2; s = semestreSiguiente(s)) opciones.push(s);
       $$("[data-cambiar]").forEach((b) => b.addEventListener("click", () => {
         const materia = det.plan_estudios.find((m) => m.id === b.dataset.cambiar), suya = actual.materias.find((m) => m.id === materia.id);
-        dlg.innerHTML = Vistas.cambiarMateria(materia, suya, semestres.filter((s) => s.semestre === 1 || materia.regimen !== "Anual"), comisiones.get(materia.id) || []);
-        const f = $("form", dlg);
+        const posibles = opciones.filter((s) => s.semestre === 1 || materia.regimen !== "Anual");
+        const f = abrirDialogo(Vistas.cambiarMateria(materia, suya, posibles, comisiones.get(materia.id) || []), async () => {
+          const [anio, semestre] = f.cuando.value.split("-").map(Number);
+          // va primera: si algo se superpone, se corre lo demás
+          await guardarRuta({ materias: [{ id: materia.id, anio, semestre, comision: f.comision?.value || null }, ...sin([materia.id])] });
+        });
         // en otro semestre puede no entrar la misma comisión: por defecto, que busque la mejor
         f.cuando.addEventListener("change", () => { if (f.comision) f.comision.value = ""; });
-        f.addEventListener("submit", (e) => {
-          if (e.submitter?.value !== "guardar") return;
-          const [anio, semestre] = f.cuando.value.split("-").map(Number);
-          const cambio = { id: materia.id, anio, semestre, comision: f.comision?.value || null };
-          guardarPlan([cambio, ...actual.materias.filter((m) => m.id !== materia.id)], actual.materias).catch((err) => toast(err.message));
-        });
-        dlg.showModal();
       }));
     };
-    return { html: Vistas.plan(carreras, id, res, { sinGuardar: true }), seccion: "plan", montar: () => montar(res) };
+    return { html: Vistas.ruta(carreras, id, res, { sinGuardar: true }), seccion: "rutas", montar: () => montar(res) };
   },
+  plan: (id) => rutas.rutas(id),      // así se llamaba antes esta pantalla
 
   async oferta(id) {
     id = await carreraConPlan(id);

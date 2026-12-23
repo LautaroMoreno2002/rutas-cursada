@@ -351,11 +351,15 @@ const AYUDA = [
   ["¿Cómo cargo mis notas y veo qué finales debo?", `En <a href="#/notas">Notas</a>: pasá cada materia a "Aprobada" y poné la nota. Ahí tenés tu promedio y los finales pendientes.
     Si elegís cuánto te dura una regularizada, te avisa cuándo vence cada una.`],
   ["¿Cómo agrego otra carrera?", `En <a href="#/configuracion/carreras">Configuración › Mis carreras</a>. Después la elegís en el selector de cada pantalla.`],
-  ["¿Cómo armo mi plan?", `Entrá en <a href="#/planificar">Planificar</a>, ajustá horarios y cantidad de materias, y tocá "Armar caminos".
-    Podés comparar los caminos, descargarlos en Excel y quedarte con uno: "Elegir este camino" lo guarda en <a href="#/plan">Mi plan</a>.`],
-  ["¿Puedo cambiar el plan a mano?", `Sí. En <a href="#/plan">Mi plan</a>, tocá "cambiar" en una materia para pasarla a otro semestre o elegir la comisión.
-    Si otra queda sin su correlativa o superpuesta, la movemos y te contamos por qué. Podés deshacer el último cambio.`],
-  ["¿Qué pasa con mi plan cuando curso una materia?", `Al marcarla como cursada sale del plan. Si un semestre ya pasó y no la marcaste, te proponemos una nueva fecha.`],
+  ["¿Cómo consigo una ruta?", `En <a href="#/planificar">Planificar</a>, ajustá horarios y cantidad de materias y compará los caminos.
+    "Elegir este camino" lo guarda como tu ruta; "Guardar y modificar" lo guarda para cambiarlo a gusto. Las dos quedan en <a href="#/rutas">Mis rutas</a>.`],
+  ["¿Puedo armar mi propia ruta?", `Sí. En <a href="#/rutas">Mis rutas</a>, "Armar una propia" crea una vacía y vas agregando materias en cada semestre: solo
+    aparecen las que podés cursar. Si no querés seguir hasta el final, "Completar lo que falta" ubica el resto sin mover lo tuyo.`],
+  ["¿Puedo modificar una ruta?", `Sí, todas. En cada materia, "cambiar" la pasa a otro semestre o comisión y "sacar" la quita; "Agregar materias" suma otras.
+    Si alguna queda sin su correlativa o superpuesta, la movemos y te contamos por qué. Podés deshacer el último cambio.`],
+  ["¿Cuántas rutas puedo guardar?", `Hasta 20 por carrera. Una es la elegida, la que ves en Inicio, y la cambiás cuando quieras con "Elegir esta ruta".
+    Para probar una variante sin perder la original, usá "Duplicar".`],
+  ["¿Qué pasa con mis rutas cuando curso una materia?", `Al marcarla como cursada sale de todas. Si un semestre ya pasó y no la marcaste, te proponemos una nueva fecha.`],
   ["¿Puedo cargar mis horarios exactos?", `Sí. En "Cuándo puedo cursar" elegí "Por día y hora" y poné desde y hasta qué hora podés cada día.
     Con el + agregás otro rato el mismo día. Se guardan en <a href="#/configuracion/horarios">Configuración</a>.`],
   ["¿Puedo elegir cuándo recibirme?", `Sí, con "Quiero terminar, como mucho, en". Si no se llega, te explicamos por qué y qué podés cambiar para lograrlo.`],

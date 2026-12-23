@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from api import almacen, config
-from api.planificador import Preferencias
+from api.planificador import Fija, Preferencias
 
 ESTADOS = Literal["aprobada", "regular", "cursando", "libre"]
 
@@ -57,6 +57,26 @@ class MateriaUsuario(BaseModel):
         return self
 
 
+NombreRuta = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+Materias = Annotated[list[Fija], Field(max_length=200, description="Dónde va cada materia. Si dos se superponen, "
+                                                                   "queda la primera de la lista")]
+
+
+class RutaNueva(BaseModel):
+    nombre: NombreRuta = "Mi ruta"
+    preferencias: Preferencias = Field(default_factory=Preferencias)
+    materias: Materias = Field(default_factory=list)
+    completar: bool = Field(False, description="Ubicar también las que no están en `materias`")
+    elegir: bool = Field(True, description="Que pase a ser la ruta elegida. La primera lo es siempre")
+
+
+class RutaCambios(BaseModel):
+    nombre: NombreRuta | None = None
+    preferencias: Preferencias | None = None
+    materias: Materias | None = None
+    completar: bool = False
+
+
 class ResenaNueva(BaseModel):
     usuario_id: str | None = None
     carrera_id: str | None = None
@@ -94,8 +114,12 @@ def por_email(email: str) -> dict | None:
 
 
 def publico(u: dict) -> dict:
-    """Lo que ve el propio usuario: todo menos la contraseña, las sesiones y el código para recuperarla."""
-    return {k: v for k, v in u.items() if k not in ("clave", "sesiones", "recuperar")}
+    """Lo que ve el propio usuario: todo menos la contraseña, las sesiones y el código para recuperarla.
+    De las rutas va solo cuál eligió: el detalle se pide aparte."""
+    res = {k: v for k, v in u.items() if k not in ("clave", "sesiones", "recuperar", "planes")}
+    carreras = {*(u.get("rutas") or {}), *(u.get("planes") or {})}
+    res["rutas"] = {c: r["elegida"] for c in carreras if (r := rutas(u, c))["lista"]}
+    return res
 
 
 def obtener(uid: str) -> dict | None:
@@ -141,6 +165,39 @@ def cursadas(u: dict) -> set[str]:
     """Regularizadas o aprobadas: con cualquiera de las dos se puede cursar la siguiente.
     Se guardan por materia, así una materia compartida por dos carreras se informa una sola vez."""
     return {k for k, v in (u.get("materias") or {}).items() if v.get("estado") in ("aprobada", "regular")}
+
+
+# ------------------------------------------------------------------ #
+# Rutas guardadas: varias por carrera, una elegida
+# ------------------------------------------------------------------ #
+MAX_RUTAS = 20
+
+
+def rutas(u: dict, carrera_id: str) -> dict:
+    """{"elegida": id, "lista": [{id, nombre, preferencias, materias, guardado_en}]}"""
+    if carrera_id in (u.get("rutas") or {}):
+        return u["rutas"][carrera_id]
+    anterior = (u.get("planes") or {}).get(carrera_id)      # antes había un solo plan por carrera
+    return {"elegida": "1", "lista": [{"id": "1", "nombre": "Mi plan", **anterior}]} if anterior else {"elegida": None, "lista": []}
+
+
+def cambiar_rutas(uid: str, carrera_id: str, cambio) -> dict:
+    """`cambio(rutas)` modifica las de esa carrera en el lugar. Devuelve el usuario."""
+    def aplicar(u):
+        r = rutas(u, carrera_id)
+        cambio(r)
+        u.setdefault("rutas", {})[carrera_id] = r
+        (u.get("planes") or {}).pop(carrera_id, None)
+
+    return modificar(uid, aplicar)
+
+
+def nombre_libre(nombre: str, lista: list[dict]) -> str:
+    """'Mi ruta', 'Mi ruta (2)'..."""
+    usados, n, libre = {r["nombre"] for r in lista}, 2, nombre
+    while libre in usados:
+        libre, n = f"{nombre[:54]} ({n})", n + 1
+    return libre
 
 
 def notas(u: dict, ids) -> dict:

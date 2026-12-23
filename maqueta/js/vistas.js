@@ -279,7 +279,7 @@ function grillaSemana(materias, colores) {
   return `<div class="grilla-semana" style="grid-template-rows:auto repeat(${filas},15px)" aria-hidden="true">${c.join("")}</div>`;
 }
 
-/** `ajustable`: con el botón para cambiar cada materia de semestre o de comisión (Mi plan). */
+/** `ajustable`: con los botones para cambiar, sacar y agregar materias (Mis rutas). */
 function vistaSemestre(s, i, ajustable) {
   const colores = new Map(s.materias.map((m, k) => [m.id, COLORES[k % COLORES.length]]));
   const [cls, txt] = FUENTE[s.fuente_oferta];
@@ -294,8 +294,10 @@ function vistaSemestre(s, i, ajustable) {
             <div><b>${esc(m.nombre)}</b> ${m.continuacion ? `<span class="chip alerta">anual · 2ª parte</span>` : m.anual ? `<span class="chip alerta">anual</span>` : ""}
               <div class="det">${m.sin_horario ? "Horario a confirmar: no figura en la oferta publicada"
                 : `${esc(m.comision)} · ${esc(m.horario)}`}${ajustable && !m.continuacion
-                ? ` · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Cambiar ${esc(m.nombre)}">cambiar</button>` : ""}</div></div></li>`).join("")}</ul>`
+                ? ` · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Cambiar ${esc(m.nombre)}">cambiar</button>
+                  · <button type="button" class="enlace" data-sacar="${esc(m.id)}" aria-label="Sacar ${esc(m.nombre)}">sacar</button>` : ""}</div></div></li>`).join("")}</ul>`
           : `<p class="suave">Sin materias este semestre.</p>`}
+        ${ajustable ? `<button type="button" class="btn chico agregar" data-agregar="${i}">+ Agregar materias</button>` : ""}
         <details class="pendientes"><summary>Estado de las materias pendientes (como en el Excel)</summary>
           <div class="tabla-env" style="margin-top:8px"><table class="tabla tabla-pendientes apilable">
             <thead><tr><th>Cursar</th><th>Disp</th><th>Materia</th><th>Días / horario</th><th>Le falta</th></tr></thead>
@@ -341,6 +343,7 @@ Vistas.camino = (res, idx) => {
     <div class="resumen-plan">
       <p class="suave">${esc(p.descripcion)}</p>
       <div class="botones"><button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
+        <button type="button" class="btn" id="btn-modificar">Guardar y modificar</button>
         <button type="button" class="btn primario" id="btn-elegir">Elegir este camino</button></div>
     </div>
     ${p.sin_ubicar.length ? `<div class="nota error"><span>⚠</span><span><b>Materias sin ubicar (${p.sin_ubicar.length})</b> con estas preferencias:
@@ -352,7 +355,8 @@ Vistas.camino = (res, idx) => {
 
 Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => `
   <div class="cabecera"><div><h1>Planificar cursada</h1>
-    <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.</p></div></div>
+    <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.
+      ¿Preferís armarla a mano? <a href="#/rutas/${esc(id)}">Creá tu propia ruta</a>.</p></div></div>
   <div class="plan-layout">
     <form class="tarjeta pad form-plan" id="form-plan">
       <h3>Tus preferencias</h3>
@@ -368,56 +372,104 @@ Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => 
     <section id="resultado" aria-live="polite"></section>
   </div>`;
 
-/* ============================================================ mi plan */
-Vistas.sinPlan = (carreras, id) => `
-  <div class="cabecera"><div><h1>Mi plan</h1></div></div>
+/* ============================================================ mis rutas */
+Vistas.sinRutas = (carreras, id) => `
+  <div class="cabecera"><div><h1>Mis rutas</h1></div></div>
   <div class="filtros">${selectorCarrera(carreras, id)}</div>
-  <div class="tarjeta vacio"><h2>Todavía no elegiste un camino</h2>
-    <p>En Planificar compará las opciones y tocá "Elegir este camino". Acá lo vas a poder seguir y ajustar.</p>
-    <a class="btn primario" href="#/planificar/${esc(id)}">Planificar</a></div>`;
+  <div class="tarjeta vacio"><h2>Todavía no guardaste ninguna ruta</h2>
+    <p>Podés partir de un camino sugerido y modificarlo, o armar la tuya materia por materia.</p>
+    <div class="botones centrados"><a class="btn primario" href="#/planificar/${esc(id)}">Ver caminos sugeridos</a>
+      <button type="button" class="btn" id="btn-nueva">Armar la mía</button></div></div>
+  <dialog class="tarjeta" id="dlg"></dialog>`;
 
-/** `sinGuardar`: el plan guardado cambió solo (por lo que se cursó o por la oferta) y falta aceptarlo. */
-Vistas.plan = (carreras, id, res, { deshacer, sinGuardar }) => {
-  const p = res.planes[0];
+const duracion = (r) => `${r.cantidad_semestres} ${r.cantidad_semestres === 1 ? "semestre" : "semestres"} · ${
+  r.sin_ubicar ? `${r.sin_ubicar === 1 ? "falta" : "faltan"} ${r.sin_ubicar} ${r.sin_ubicar === 1 ? "materia" : "materias"}` : r.finaliza ? `termina ${esc(r.finaliza.toLowerCase())}` : "completa"}`;
+
+/** `sinGuardar`: la ruta guardada cambió sola (por lo que se cursó o por la oferta) y falta aceptarlo. */
+Vistas.ruta = (carreras, id, res, { deshacer, sinGuardar }) => {
+  const p = res.planes[0], faltan = p.sin_ubicar, prox = res.proximo;
   return `
-  <div class="cabecera"><div><h1>Mi plan</h1>
-    <p class="suave">${!p.semestres.length ? "" : `${p.finaliza ? `Terminás en el ${esc(p.finaliza.toLowerCase())}` : "Todavía no se completa la carrera"} · ${p.cantidad_semestres} ${p.cantidad_semestres === 1 ? "semestre" : "semestres"}.`}
-      Tocá "cambiar" para mover una materia.</p></div>
-    <div class="botones"><button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
-      <a class="btn" href="#/planificar/${esc(id)}">Armar otro</a>
-      <button type="button" class="btn" id="btn-borrar-plan">Borrar</button></div></div>
+  <div class="cabecera"><div><h1>Mis rutas</h1>
+    <p class="suave">Guardá las que quieras y elegí una: es la que ves en Inicio.</p></div>
+    <div class="botones"><a class="btn" href="#/planificar/${esc(id)}">Ver caminos sugeridos</a>
+      <button type="button" class="btn" id="btn-nueva">+ Armar una propia</button></div></div>
   <div class="filtros">${selectorCarrera(carreras, id)}</div>
-  ${res.avisos.length ? `<div class="nota alerta objetivo"><span>ℹ</span><div><b>${sinGuardar ? "Tu plan necesita ajustes" : "Se acomodó el resto del plan"}</b>
+  <div class="caminos-tabs" role="group" aria-label="Rutas guardadas">${res.rutas.map((r) => `
+    <a class="camino-tab" href="#/rutas/${esc(id)}/${esc(r.id)}" ${r.id === res.id ? `aria-current="page"` : ""}>
+      <b>${esc(r.nombre)}</b>${r.elegida ? ` <span class="chip ok">Elegida</span>` : ""}<small>${duracion(r)}</small></a>`).join("")}</div>
+  <div class="resumen-plan">
+    <h2>${esc(res.nombre)}</h2>
+    <div class="botones">
+      ${res.elegida ? "" : `<button type="button" class="btn primario" id="btn-elegir-ruta">Elegir esta ruta</button>`}
+      <button type="button" class="btn" id="btn-nombre">Cambiar nombre</button>
+      <button type="button" class="btn" id="btn-duplicar">Duplicar</button>
+      <button type="button" class="btn" id="btn-excel">⬇ Excel</button>
+      <button type="button" class="btn" id="btn-borrar-ruta">Borrar</button></div>
+  </div>
+  ${res.avisos.length ? `<div class="nota alerta objetivo"><span>ℹ</span><div><b>${sinGuardar ? "Tu ruta necesita ajustes" : "Se acomodó el resto de la ruta"}</b>
     <ul>${res.avisos.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
     ${sinGuardar ? `<button type="button" class="btn chico" id="btn-aceptar">Guardar así</button>` : ""}</div></div>` : ""}
   ${deshacer ? `<p class="parrafo"><button type="button" class="btn chico" id="btn-deshacer">↶ Deshacer el último cambio</button></p>` : ""}
-  ${p.sin_ubicar.length ? `<div class="nota error objetivo"><span>⚠</span><div><b>Materias sin ubicar (${p.sin_ubicar.length})</b>
-    <ul>${p.sin_ubicar.map((m) => `<li>${esc(m.nombre)} · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Ubicar ${esc(m.nombre)}">ubicar</button></li>`).join("")}</ul></div></div>` : ""}
-  ${p.semestres.length ? lineaTiempo(p) : p.sin_ubicar.length ? "" : `<div class="tarjeta vacio">🎓 Ya cursaste todas las materias del plan.</div>`}
+  ${faltan.length ? `<div class="nota info objetivo"><span>ℹ</span><div><b>${faltan.length === 1 ? "Falta ubicar 1 materia" : `Faltan ubicar ${faltan.length} materias`}</b>
+    <p>Agregalas en cada semestre, o dejá que ubiquemos las que faltan sin mover lo que ya elegiste.</p>
+    <button type="button" class="btn chico" id="btn-completar">Completar lo que falta</button>
+    <details class="pendientes" ${faltan.length <= 5 ? "open" : ""}><summary>Ver cuáles</summary>
+      <ul>${faltan.map((m) => `<li>${esc(m.nombre)} · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Ubicar ${esc(m.nombre)}">ubicar</button></li>`).join("")}</ul></details></div></div>` : ""}
+  ${p.semestres.length ? lineaTiempo(p) : faltan.length ? "" : `<div class="tarjeta vacio">🎓 Ya cursaste todas las materias del plan.</div>`}
   ${p.semestres.map((s, i) => vistaSemestre(s, i, true)).join("")}
+  ${faltan.length ? `<article class="tarjeta semestre siguiente"><header><h3>${prox.semestre}° SEMESTRE ${prox.anio}</h3></header>
+    <button type="button" class="btn ${p.semestres.length ? "" : "primario"}" data-agregar="${p.semestres.length}">+ Agregar materias</button></article>` : ""}
   ${notaEstimados(res, p)}
-  <dialog class="tarjeta" id="dlg-cambiar"></dialog>`;
+  <dialog class="tarjeta" id="dlg"></dialog>`;
+};
+
+/** Sin `texto`, solo se puede cerrar. */
+const botonesDialogo = (texto) => `<p class="error-form" role="alert"></p>
+    <div class="botones">${texto ? `<button type="submit" class="btn primario">${texto}</button>` : ""}
+      <button type="button" class="btn" data-cancelar>${texto ? "Cancelar" : "Cerrar"}</button></div></form>`;
+
+/** `inicios`: para una ruta nueva, los semestres en que puede empezar. Sin eso, solo cambia el nombre. */
+Vistas.nombreRuta = (nombre, inicios) => `
+  <form><h2>${inicios ? "Armar una ruta propia" : "Cambiar nombre"}</h2>
+    <label class="campo"><span>Nombre</span><input name="nombre" maxlength="60" required value="${esc(nombre)}"></label>
+    ${inicios ? `<fieldset class="campo"><legend>Empiezo en</legend><div class="segmentado">${inicios.map((x, i) =>
+      `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
+    <p class="tenue parrafo">Arranca vacía. Después agregás las materias semestre por semestre.</p>` : ""}
+    ${botonesDialogo(inicios ? "Crear ruta" : "Guardar")}`;
+
+/** Materias que se pueden cursar en ese semestre. `donde`: id → semestre en el que ya está. */
+Vistas.agregarMaterias = (s, donde) => {
+  const posibles = s.pendientes.filter((m) => m.disponible && m.se_dicta && m.cursar !== "SI");
+  const lista = (ms) => ms.map((m) => `<label><input type="checkbox" name="materia" value="${esc(m.id)}">
+    <span><b>${esc(m.nombre)}</b><small>${m.carga_semanal ?? "?"} hs/sem${donde.has(m.id) ? ` · ahora en el ${donde.get(m.id)}` : ""}</small></span></label>`).join("");
+  const nuevas = posibles.filter((m) => !donde.has(m.id)), otras = posibles.filter((m) => donde.has(m.id));
+  return `
+  <form><h2>Agregar al ${s.semestre}° semestre ${s.anio}</h2>
+    ${posibles.length ? `<div class="elegir-materias">${lista(nuevas)}
+      ${otras.length ? `<h3>Traer de otro semestre</h3>${lista(otras)}` : ""}</div>` : `<p class="parrafo">No hay otra materia que puedas cursar en ese semestre.</p>`}
+    <p class="tenue parrafo">Si falta alguna, es porque le queda una correlativa o no se dicta en ese semestre.
+      ${posibles.length ? "Buscamos la comisión que mejor entre; después la podés cambiar." : ""}</p>
+    ${botonesDialogo(posibles.length ? "Agregar" : "")}`;
 };
 
 /** Formulario para mover una materia. `semestres`: [{ anio, semestre }] posibles. */
 Vistas.cambiarMateria = (materia, actual, semestres, comisiones) => `
-  <form method="dialog" id="form-cambiar"><h2>${esc(materia.nombre)}</h2>
+  <form><h2>${esc(materia.nombre)}</h2>
     <label class="campo"><span>Semestre</span><select name="cuando">${semestres.map((s) => `<option value="${s.anio}-${s.semestre}"
       ${actual && s.anio === actual.anio && s.semestre === actual.semestre ? "selected" : ""}>${s.semestre}° semestre ${s.anio}</option>`).join("")}</select></label>
     ${comisiones.length ? `<label class="campo"><span>Comisión</span><select name="comision"><option value="">La que mejor entre</option>
       ${[...new Set(comisiones.map((c) => c.clave))].map((c) => `<option ${c === actual?.comision ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>`
       : `<p class="tenue parrafo">No figura en la última oferta: el horario queda a confirmar.</p>`}
     <p class="tenue parrafo">${materia.regimen === "Anual" ? "Es anual: empieza en un 1° semestre. " : ""}Si otra materia queda superpuesta o sin su correlativa, la reubicamos y te avisamos.</p>
-    <div class="botones"><button type="submit" class="btn primario" value="guardar">Guardar cambio</button>
-      <button type="submit" class="btn" value="">Cancelar</button></div></form>`;
+    ${botonesDialogo("Guardar cambio")}`;
 
-/** Tarjeta de Inicio con lo que toca cursar según el plan guardado. */
+/** Tarjeta de Inicio con lo que toca cursar según la ruta elegida. */
 Vistas.loProximo = (id, res) => {
   const s = res.planes[0].semestres[0];
   return !s ? "" : `<div class="tarjeta pad proximo"><div><h2>Te toca cursar · ${esc(s.semestre)}° semestre ${esc(s.anio)}</h2>
       <p class="suave">${esc(res.carrera.nombre)}</p></div>
     <ul>${s.materias.map((m) => `<li><b>${esc(m.nombre)}</b> <span class="suave">${m.sin_horario ? "a confirmar" : esc(m.horario)}</span></li>`).join("")}</ul>
-    <a class="btn chico" href="#/plan/${esc(id)}">Ver mi plan</a></div>`;
+    <a class="btn chico" href="#/rutas/${esc(id)}">Ver mi ruta</a></div>`;
 };
 
 /* ============================================================ oferta */
