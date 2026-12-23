@@ -107,6 +107,147 @@ El script `extractor-carreras.py` se encarga del scraping de las carreras y sus 
 
 ---
 
+## API (FastAPI, sin base de datos)
+
+La carpeta `src/api` expone por HTTP los datos que generan los scripts y guarda los datos del
+estudiante en archivos JSON. No necesita base de datos.
+
+### Levantarla
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+cd src
+uvicorn api.main:app --reload
+```
+
+* Documentación interactiva (probar cada endpoint desde el navegador): http://localhost:8000/docs
+* Qué datos hay cargados: http://localhost:8000/estado
+
+¿Todavía no corriste el scraping? Podés cargar datos de ejemplo de la Lic. en Sistemas (generados
+pasando una copia de la página real por los propios scripts):
+
+```bash
+python tests/fixtures/generar_datos_ejemplo.py      # desde la raíz; escribe en src/data
+```
+
+### Archivos
+
+| Archivo (en `src/data`) | Quién lo escribe | Contenido |
+|---|---|---|
+| `carreras.json` | `extractor-carreras.py` o `POST /scraping/carreras` | Carreras, plan, correlativas, itinerarios, ámbitos |
+| `periodo_con_materias.json` | `leer-periodo.py` o `POST /scraping/periodo` | Comisiones, días y horarios |
+| `periodo_meta.json` | la API | Año y semestre de la oferta cargada |
+| `usuarios/<id>.json` | la API | Un archivo por usuario: materias (estado y nota) y preferencias |
+| `resenas.json` | la API | Opiniones de aulas y comisiones |
+| `scraping_estado.json` | la API | Estado y salida del último scraping |
+
+La API lee `carreras.json` y `periodo_con_materias.json` tal como los dejan los scripts y los normaliza al vuelo:
+- les asigna ids (slugs, ej. `licenciatura-en-sistemas`, `programacion-iii`);
+- resuelve las correlativas contra los nombres del plan (sin importar mayúsculas, acentos o guiones);
+- asocia los nombres del itinerario aunque no coincidan exacto ("Especificación…" / "Especificaciones…");
+- une las comisiones repetidas del formato sin aulas y separa días y horarios.
+
+Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
+
+### Endpoints
+
+| Método | Ruta | Para qué |
+|---|---|---|
+| GET | `/carreras` | Listado (`?q=` filtra por nombre) |
+| GET | `/carreras/{id}` | Detalle: plan, correlativas, itinerarios, ámbitos |
+| GET | `/carreras/{id}/materias` y `/materias/{materia_id}` | Plan; una materia con qué habilita y sus comisiones |
+| GET | `/carreras/{id}/itinerarios` · `/ambitos` | Itinerarios sugeridos · ámbitos de desempeño |
+| GET | `/carreras/{id}/correlativas?aprobadas=...&usuario_id=...` | Árbol (nodos/aristas, nivel, estado) y % de avance |
+| GET | `/carreras/{id}/oferta` | Comisiones del período para el plan y materias sin oferta |
+| GET | `/oferta?q=&dia=&aula=` | Oferta completa del período |
+| GET/PUT | `/oferta/periodo` | Año y semestre de la oferta |
+| GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
+| GET/POST | `/usuarios` | Listar / crear (`nombre`, `email`, `carrera_id`) |
+| GET/PATCH/DELETE | `/usuarios/{uid}` | Ver / modificar / borrar |
+| PUT/DELETE | `/usuarios/{uid}/materias/{materia}` | Registrar materia: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre`, `comision` |
+| POST | `/usuarios/{uid}/materias/aprobadas` | Marcar varias aprobadas (y sus correlativas) |
+| GET | `/usuarios/{uid}/avance` | % de carrera, horas, promedio, materias en curso |
+| PUT | `/usuarios/{uid}/preferencias` | Guardar preferencias de planificación |
+| GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
+| POST | `/carreras/{id}/planificar` | Caminos por semestre |
+| POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
+| POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
+| POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
+| GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
+
+En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
+
+### Planificar
+
+```json
+POST /carreras/licenciatura-en-sistemas/planificar
+{
+  "aprobadas": ["Programación III", "Bases de Datos I"],
+  "preferencias": {
+    "max_materias": 3,
+    "trabaja": true,
+    "turnos": ["noche"],
+    "dias": [1, 2, 3, 4, 5, 6],
+    "inicio_anio": 2027,
+    "inicio_semestre": 1
+  }
+}
+```
+
+O con un usuario guardado: `{"usuario_id": "..."}` (usa sus aprobadas y preferencias).
+
+Reglas: correlativas aprobadas al inicio del semestre (y las 14 materias del Laboratorio Interdisciplinario),
+anuales en dos semestres seguidos con la misma comisión, sin superposición horaria, dentro de los turnos y días
+elegidos (si `trabaja` y no hay turnos, solo noche; los sábados se aceptan en cualquier horario salvo que
+`sabado_cualquier_turno` sea `false`). Devuelve hasta 3 caminos (camino crítico, itinerario oficial, carga
+liviana y variantes de comisiones).
+
+Solo existe la oferta del período actual: para los semestres siguientes se usa como **estimación** (se marca con
+`fuente_oferta: "estimada"`). Si una materia no figura en la oferta, se supone que se dicta en el otro semestre.
+
+El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque por semestre con la grilla de 7 a 0 hs y
+la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro
+de 1, 2… semestres), más una hoja *Resumen*.
+
+### Scraping desde la API
+
+Los endpoints que disparan el scraping están protegidos, porque tardan varios minutos y le pegan al sitio de la UNGS.
+Definí `ADMIN_TOKEN` en el `.env` y mandalo en el header `X-Admin-Token`. Si `ADMIN_TOKEN` no está definido, responden
+503. Consultar el estado (`GET /scraping/estado`) es libre.
+
+```bash
+# generar un token:  python -c "import secrets; print(secrets.token_urlsafe(32))"
+curl -X POST localhost:8000/scraping/carreras -H "X-Admin-Token: $ADMIN_TOKEN" \
+     -H "Content-Type: application/json" -d '{"filtro": "sistemas"}'
+curl -X POST localhost:8000/scraping/periodo -H "X-Admin-Token: $ADMIN_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{"url_pdf": "https://www.ungs.edu.ar/wp-content/uploads/2026/07/Oferta-Academica-2-2026-v03.pdf"}'
+curl localhost:8000/scraping/estado
+```
+
+Los scripts se ejecutan tal cual (se importan desde `src/scrapper`). Si `extractor-periodo.py` no encuentra el PDF en
+el primer `<h2>` de la página, la API busca un PDF de oferta semestral (descarta intensivos y mesas de examen); también
+se le puede pasar `url_pdf`. El año y semestre se toman del nombre del PDF (`Oferta-Academica-2-2026` → 2° semestre 2026).
+
+**Nunca se pisan datos buenos con datos rotos:**
+- Carreras: si una carrera vuelve con error o sin plan de estudios (por ejemplo, porque cambió el HTML), se conserva la
+  versión anterior. Si ninguna trae plan, `carreras.json` no se toca.
+- Período: `leer-periodo.py` escribe en un archivo temporal y `periodo_con_materias.json` se reemplaza solo si la oferta
+  nueva tiene actividades y no es mucho más chica que la anterior (menos de la mitad se considera incompleta).
+- Si el PDF es el mismo que la vez anterior (se compara su hash SHA-256), no se reprocesa.
+- `"forzar": true` saltea estos dos últimos controles cuando sabés que el cambio es correcto.
+
+### Tests
+
+```bash
+pytest -q
+```
+
+Usan una carpeta temporal con datos generados por los propios scripts; nunca tocan `src/data`.
+
+---
+
 ## Recomendaciones
 
 Se recomienda respetar los tiempos de espera configurados para evitar sobrecargar el servidor, verificar periódicamente la estructura HTML del sitio en caso de fallos y ejecutar siempre los scripts con el entorno virtual activado.
