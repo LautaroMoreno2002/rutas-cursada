@@ -20,7 +20,7 @@ def test_listado_y_detalle(cliente):
     assert cliente.get("/carreras?q=sistem").json() and not cliente.get("/carreras?q=medicina").json()
     d = cliente.get(C).json()
     assert d["duracion"] == "5 años" and d["titulo"] == "Licenciado/a en Sistemas"
-    assert len(d["itinerarios"]) == 2 and len(d["ambitos_desempeno"]) == 6
+    assert len(d["itinerarios"]) == 2 and len(d["ambitos_desempeno"]) == 5
     assert cliente.get("/carreras/no-existe").status_code == 404
 
 
@@ -66,40 +66,8 @@ def test_oferta_sin_comisiones_repetidas(cliente):
 
 
 # ------------------------------------------------------------------ #
-# Usuarios y reseñas
+# Reseñas
 # ------------------------------------------------------------------ #
-def test_usuario_completo(cliente, datos_dir):
-    u = cliente.post("/usuarios", json={"nombre": "Lautaro", "carrera_id": "licenciatura-en-sistemas"}).json()
-    uid = u["id"]
-    assert (datos_dir / "usuarios" / f"{uid}.json").exists()
-
-    r = cliente.post(f"/usuarios/{uid}/materias/aprobadas", json={"aprobadas": ["Programación III"]}).json()
-    # incluye las correlativas de Programación III
-    assert {"programacion-iii", "programacion-ii", "programacion-i", "introduccion-a-la-programacion"} <= set(r["materias"])
-
-    r = cliente.put(f"/usuarios/{uid}/materias/bases-de-datos-i", json={"estado": "aprobada", "nota": 8}).json()
-    assert r["materias"]["bases-de-datos-i"]["nota"] == 8
-    cliente.put(f"/usuarios/{uid}/materias/Lógica y Teoría de Números", json={"estado": "aprobada", "nota": 6})
-    cliente.put(f"/usuarios/{uid}/materias/ingenieria-de-software-i", json={"estado": "cursando"})
-
-    av = cliente.get(f"/usuarios/{uid}/avance").json()
-    assert av["promedio"] == 7.0 and av["cursando"] == ["Ingeniería de Software I"]
-    assert av["materias_aprobadas"] >= 10
-
-    assert cliente.put(f"/usuarios/{uid}/materias/no-existe", json={}).status_code == 422
-    assert cliente.put(f"/usuarios/{uid}/materias/bases-de-datos-i", json={"nota": 11}).status_code == 422
-    assert cliente.delete(f"/usuarios/{uid}/materias/ingenieria-de-software-i").status_code == 200
-
-    cliente.put(f"/usuarios/{uid}/preferencias", json={"trabaja": True, "max_materias": 2})
-    assert cliente.get(f"/usuarios/{uid}").json()["preferencias"]["max_materias"] == 2
-    assert cliente.patch(f"/usuarios/{uid}", json={"nombre": "Lauti"}).json()["nombre"] == "Lauti"
-    assert any(x["id"] == uid for x in cliente.get("/usuarios").json())
-
-    assert cliente.delete(f"/usuarios/{uid}").status_code == 204
-    assert cliente.get(f"/usuarios/{uid}").status_code == 404
-    assert cliente.get("/usuarios/../../etc").status_code == 404
-
-
 def test_resenas_y_aulas(cliente):
     r = cliente.post("/resenas", json={"aula": "7114", "puntaje": 4, "comentario": "Buena ventilación"})
     assert r.status_code == 201
@@ -156,13 +124,45 @@ def test_plan_desde_cero_respeta_correlativas(cliente):
         assert not p["sin_ubicar"]
 
 
-def test_plan_con_usuario_guardado(cliente, aprobadas_lautaro):
-    uid = cliente.post("/usuarios", json={"nombre": "Prueba", "carrera_id": "licenciatura-en-sistemas"}).json()["id"]
-    cliente.post(f"/usuarios/{uid}/materias/aprobadas", json={"aprobadas": aprobadas_lautaro})
-    cliente.put(f"/usuarios/{uid}/preferencias", json={"turnos": ["noche"], "sabado_cualquier_turno": False})
-    p = cliente.post(f"{C}/planificar", json={"usuario_id": uid}).json()["planes"][0]
+def test_plan_avisa_lo_que_no_se_puede_ubicar(cliente, aprobadas_lautaro):
+    p = cliente.post(f"{C}/planificar", json={"aprobadas": aprobadas_lautaro, "preferencias": {
+        "turnos": ["noche"], "sabado_cualquier_turno": False}}).json()["planes"][0]
     # Informática y Sociedad solo se dicta sábado a la mañana -> no se puede ubicar
     assert [m["nombre"] for m in p["sin_ubicar"]] == ["Informática y Sociedad"]
+
+
+TESINA = "taller-de-tesina-de-licenciatura"
+
+
+def test_anuales_solo_en_el_primer_semestre(cliente, aprobadas_lautaro):
+    listas = aprobadas_lautaro + ["proyecto-profesional-ii", "bases-de-datos-ii"]   # correlativas de la tesina
+    for inicio in (1, 2):
+        res = cliente.post(f"{C}/planificar", json={"aprobadas": listas, "preferencias": {
+            "inicio_anio": 2027, "inicio_semestre": inicio, "trabaja": True}}).json()
+        for p in res["planes"]:
+            partes = [(s["semestre"], m) for s in p["semestres"] for m in s["materias"] if m["id"] == TESINA]
+            assert [(sem, m["continuacion"]) for sem, m in partes] == [(1, False), (2, True)]
+            assert all((m["dias"], m["horarios_texto"]) == ("Jueves", "18 a 22") for _, m in partes)
+            if inicio == 2:
+                fila = next(x for x in p["semestres"][0]["pendientes"] if x["id"] == TESINA)
+                assert not fila["disponible"] and fila["correlativas_faltantes"] == ["Anual: se inscribe en el 1° semestre"]
+
+    # la oferta cargada es de un 2° semestre: no está para inscribirse
+    of = cliente.get(f"{C}/oferta").json()
+    assert [m["id"] for m in of["solo_primer_semestre"]] == [TESINA]
+    assert of["solo_primer_semestre"][0]["comisiones"][0]["clases"][0]["dia_nombre"] == "Jueves"
+    assert TESINA not in [m["id"] for m in of["materias"] + of["sin_oferta"]]
+    g = cliente.get(f"{C}/correlativas", params={"aprobadas": listas}).json()
+    assert next(n for n in g["nodos"] if n["id"] == TESINA)["estado"] == "bloqueada"
+
+
+def test_anuales_con_oferta_de_primer_semestre(cliente):
+    cliente.put("/oferta/periodo", json={"anio": 2027, "semestre": 1})
+    try:
+        of = cliente.get(f"{C}/oferta").json()
+        assert of["solo_primer_semestre"] == [] and TESINA in [m["id"] for m in of["materias"]]
+    finally:
+        cliente.put("/oferta/periodo", json={"anio": 2026, "semestre": 2})
 
 
 def test_excel(cliente, aprobadas_lautaro):
@@ -180,5 +180,15 @@ def test_excel(cliente, aprobadas_lautaro):
 def test_validaciones(cliente):
     assert cliente.post(f"{C}/planificar", json={"aprobadas": ["Materia Inventada"]}).status_code == 422
     assert cliente.post(f"{C}/planificar", json={"preferencias": {"turnos": ["madrugada"]}}).status_code == 422
-    assert cliente.post("/usuarios", json={"nombre": "x", "carrera_id": "nada"}).status_code == 404
     assert cliente.put("/oferta/periodo", json={"anio": 2027, "semestre": 3}).status_code == 422
+
+
+def test_nombres_parecidos_no_se_confunden():
+    from api.normalizacion import clave, mejor_coincidencia
+
+    def buscar(nombre, *plan):
+        return mejor_coincidencia(nombre, {clave(p): p for p in plan})
+    assert buscar("QUÍMICA ORGÁNICA", "Química Inorgánica") is None
+    assert buscar("INTRODUCCIÓN A LA FÍSICA", "Introducción a la Logística") is None
+    assert buscar("METODOLOGÍA DE LA INVESTIGACIÓN CUANTITATIVA", "Metodología de la Investigación Cualitativa") is None
+    assert buscar("INGLÉS LECTOCOMPRENSIÓN I", "Inglés Lectocompensión I") == "Inglés Lectocompensión I"

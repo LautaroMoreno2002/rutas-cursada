@@ -1,0 +1,71 @@
+# Front
+
+Web de Rutas de Cursada, hecha con HTML, CSS y JavaScript sin dependencias ni build. Toda la información sale de la
+API (`src/api`).
+
+## Cómo usarla
+
+Desde la raíz del repo:
+
+1. Instalar las dependencias (la primera vez):
+
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
+
+2. Levantar la API y dejar esa terminal abierta:
+
+   ```bash
+   python -m uvicorn api.main:app --reload --app-dir src
+   ```
+
+3. Abrir `maqueta/index.html` con doble clic, y crear una cuenta.
+
+## Cargar datos
+
+Los datos de la UNGS ya vienen en `src/data`: 31 carreras y la oferta del 2° semestre 2026. Para actualizarlos, ver
+"Scraping desde la API" en el [README principal](../README.md).
+
+Si la API corre en otra dirección, cambiar `API_BASE` en `js/datos.js`.
+
+## Pantallas
+
+Sin sesión solo se ven el ingreso y el registro.
+
+| Ruta | Qué muestra |
+|---|---|
+| `#/` | Mis carreras y todas las demás, con buscador |
+| `#/registro` | Crear cuenta: datos, carreras y horarios |
+| `#/carrera/{id}` | Resumen, plan con correlativas e itinerarios |
+| `#/avance/{id}` | Árbol de correlativas: clic para marcar lo cursado, % de avance y lo que se puede cursar |
+| `#/planificar/{id}` | Caminos por semestre con grilla semanal y descarga del Excel |
+| `#/oferta/{id}` | Comisiones del período, filtrables por materia, día y turno |
+| `#/aulas` | Aulas de la oferta. Vacía si el PDF no trae aulas |
+| `#/cuenta` | Datos, foto, avance y contraseña |
+| `#/configuracion/{materias,carreras,horarios}` | Informar materias cursadas, agregar o quitar carreras, cambiar horarios |
+| `#/ayuda` | Preguntas frecuentes |
+
+- **Cursada** quiere decir regularizada o aprobada: para cursar la siguiente alcanza con tener la correlativa
+  regularizada.
+- Las cuentas y lo que se marca se guardan en la API (`src/data/usuarios`). En el navegador queda solo la sesión.
+
+## Código
+
+| Archivo | Qué tiene |
+|---|---|
+| `js/datos.js` | Llamadas a la API y token de la sesión |
+| `js/vistas.js` | HTML de carreras, avance, planificar, oferta y aulas |
+| `js/cuenta.js` | HTML de ingreso, registro, cuenta, configuración y ayuda |
+| `js/app.js` | Navegación, sesión y eventos |
+
+## Excel de ejemplo
+
+Están en `ejemplos-excel/`, generados con la API y los datos reales:
+
+| Archivo | Perfil |
+|---|---|
+| `01 Ingresante Sistemas - todos los turnos.xlsx` | Sin materias cursadas, 4 por semestre, cualquier turno |
+| `02 Ingresante Sistemas - trabaja (noche y sabados).xlsx` | Sin materias cursadas, 3 por semestre, noche y sábados |
+| `03 Sistemas mitad de carrera - turno manana.xlsx` | 2° año cursado, solo mañana: muestra las materias que no se pueden ubicar |
+| `04 Sistemas ultimo tramo - trabaja.xlsx` | Últimas 10 materias, noche y sábados |
+| `05 Tecnicatura en Informatica - tarde y noche.xlsx` | Tecnicatura con el 1° año cursado |

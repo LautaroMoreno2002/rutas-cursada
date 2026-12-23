@@ -61,6 +61,22 @@ def _numeral(k: str) -> str:
     return m.group(1) if m else ""
 
 
+def _mismas_palabras(a: str, b: str) -> bool:
+    """True si las palabras son las mismas, salvo errores de tipeo ("lectocompensión") o alguna de más
+    en uno solo de los nombres. "Química Orgánica" e "Inorgánica" se parecen mucho, pero son otra materia."""
+    def igual(p, q):
+        plural = abs(len(p) - len(q)) <= 2 and (p.startswith(q) or q.startswith(p)) and min(len(p), len(q)) > 4
+        return plural or SequenceMatcher(None, p, q).ratio() >= 0.9
+
+    pa, pb = re.findall(r"\w+", a), re.findall(r"\w+", b)
+    for p in list(pa):
+        q = p if p in pb else next((q for q in pb if igual(p, q)), None)
+        if q:
+            pa.remove(p)
+            pb.remove(q)
+    return not pa or not pb
+
+
 def mejor_coincidencia(nombre: str, candidatos: dict[str, object], umbral: float = 0.86):
     """Busca `nombre` entre las claves normalizadas de `candidatos`.
 
@@ -76,10 +92,14 @@ def mejor_coincidencia(nombre: str, candidatos: dict[str, object], umbral: float
     for kc, valor in candidatos.items():
         if _numeral(kc) != num:
             continue
-        p = SequenceMatcher(None, k, kc).ratio()
-        if p > puntaje:
+        sm = SequenceMatcher(None, k, kc)
+        # las versiones rápidas nunca dan menos que ratio(): si no llegan al umbral, se descarta
+        if sm.real_quick_ratio() < umbral or sm.quick_ratio() < umbral:
+            continue
+        p = sm.ratio()
+        if p > puntaje and p >= umbral and _mismas_palabras(k, kc):
             mejor, puntaje = valor, p
-    return mejor if puntaje >= umbral else None
+    return mejor
 
 
 # ------------------------------------------------------------------ #
@@ -144,34 +164,39 @@ def extraer_correlativas(texto: str | None, nombres_plan: list[str]) -> tuple[li
     intenta asociar por similitud.
     """
     texto = limpiar_espacios(texto)
-    if not texto or clave(texto) in ("ninguna", "no tiene", "sin correlativas"):
+    if not texto or re.match(r"(ninguna|no tiene|sin correlativ)", clave(texto)):
         return [], None
 
     cantidad = None
-    m = re.search(r"(\d+)\s*(?:\([^)]*\))?\s*materias", texto, re.I)
+    m = re.search(r"(\d+)\s*(?:\([^)]*\))?\s*(?:materias|asignaturas|unidades curriculares)[^□•|;,]*", texto, re.I)
     if m:
         cantidad = int(m.group(1))
         texto = texto[: m.start()] + texto[m.end():]
 
-    restante = " " + clave(texto) + " "
+    # Se conservan los cortes del texto ("|") para poder comparar cada parte por separado,
+    # pero un nombre puede contener uno: "Estado, Administración y Políticas Públicas".
+    restante = " " + " | ".join(filter(None, (clave(p) for p in re.split(SEPARADORES, texto)))) + " "
     encontrados: list[tuple[int, str]] = []
-    for nombre in sorted(nombres_plan, key=lambda n: len(clave(n)), reverse=True):
-        k = clave(nombre)
-        idx = restante.find(" " + k + " ")
-        if idx >= 0:
-            encontrados.append((idx, nombre))
-            restante = restante[:idx] + " " + "#" * len(k) + " " + restante[idx + len(k) + 2:]
 
-    # Fragmentos no reconocidos: se intenta por similitud
+    def tapar(inicio, fin):
+        return restante[:inicio] + " " + "#" * (fin - inicio - 2) + " " + restante[fin:]
+
+    for nombre in sorted(nombres_plan, key=lambda n: len(clave(n)), reverse=True):
+        patron = r" " + r"(?: \| | )".join(map(re.escape, clave(nombre).split())) + r" "
+        m = re.search(patron, restante)
+        if m:
+            encontrados.append((m.start(), nombre))
+            restante = tapar(m.start(), m.end())
+
+    # Lo que sobra se intenta por similitud: "Taller obligatorio del área matemática"
     claves_plan = {clave(n): n for n in nombres_plan}
-    for frag in re.split(r"#+", restante):
-        for parte in re.split(SEPARADORES, frag):
-            parte = parte.strip()
-            if len(parte) <= 3:
-                continue
-            nombre = mejor_coincidencia(parte, claves_plan, umbral=0.8)
-            if nombre and nombre not in [n for _, n in encontrados]:
-                encontrados.append((restante.find(parte), nombre))
+    # (primero todo el tramo, por si el nombre quedó cortado en dos renglones; después, cada parte)
+    tramos = [m for m in re.finditer(r"[^#]+", restante) if "|" in m.group().strip(" |")]
+    for m in tramos + list(re.finditer(r"[^#|]+", restante)):
+        parte = limpiar_espacios(m.group().replace("|", " "))
+        nombre = mejor_coincidencia(parte, claves_plan, umbral=0.8) if len(parte) > 3 else None
+        if nombre and nombre not in [n for _, n in encontrados]:
+            encontrados.append((m.start(), nombre))
 
     encontrados.sort()
     return [n for _, n in encontrados], cantidad
