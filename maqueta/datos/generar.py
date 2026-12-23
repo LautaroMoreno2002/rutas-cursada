@@ -4,13 +4,12 @@ Genera los datos de la maqueta y los Excel de ejemplo.
 1. Arma los JSON "fuente" con el formato exacto de los scripts del proyecto:
      fuente/carreras.json             <- extractor-carreras.py (Lic. en Sistemas) + carreras_ungs.py
      fuente/periodo_con_materias.json <- leer-periodo.py sobre las filas reales del PDF S2/2026
-2. Calcula, con la API de la rama feature/api-fastapi, las respuestas que va a consumir
+2. Calcula, con la API (src/api), las respuestas que va a consumir
    el front (maqueta/datos/api/*.json) y varios escenarios de planificación.
 3. Exporta esos escenarios a Excel (ejemplos-excel/*.xlsx) con el formato de la planilla.
 
-Uso (necesita una copia de la rama feature/api-fastapi):
-    git worktree add ../rutas-api feature/api-fastapi
-    python maqueta/datos/generar.py ../rutas-api
+Uso (desde la raíz del repo):
+    python maqueta/datos/generar.py
 """
 from __future__ import annotations
 
@@ -81,11 +80,11 @@ def escribir(ruta: Path, datos, compacto: bool = True) -> None:
     ruta.write_text(texto, encoding="utf-8")
 
 
-def main(api_dir: Path):
+def main():
     datos_dir = Path(tempfile.mkdtemp(prefix="maqueta-"))
     os.environ.update(DATA_DIR=str(datos_dir), CARRERAS_FILENAME=str(datos_dir / "carreras.json"),
                       PERIODO_CON_MATERIAS_FILENAME=str(datos_dir / "periodo_con_materias.json"))
-    sys.path[:0] = [str(api_dir / "src"), str(api_dir / "tests" / "fixtures"), str(FUENTE)]
+    sys.path[:0] = [str(RAIZ / "src"), str(RAIZ / "tests" / "fixtures"), str(FUENTE)]
 
     import pandas as pd
     from bs4 import BeautifulSoup
@@ -183,6 +182,4 @@ def main(api_dir: Path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    main(Path(sys.argv[1]).resolve())
+    main()

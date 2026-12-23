@@ -71,10 +71,6 @@ nav a.activo { color: var(--ungs); background: var(--ungs-claro); }
 }
 .menu-btn { display: none; margin-left: auto; background: none; border: 1px solid var(--linea); border-radius: 8px; padding: 6px 10px; }
 
-.aviso-maqueta {
-  background: var(--alerta-bg); color: var(--alerta); font-size: 13px; text-align: center; padding: 6px 16px;
-  border-bottom: 1px solid #f3d9a8;
-}
 .pie {
   display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 16px 20px;
   color: var(--tenue); font-size: 13px; border-top: 1px solid var(--linea); background: var(--tarjeta);
@@ -224,13 +220,6 @@ input[type=search], input[type=number], input[type=text], select, textarea {
 @media (max-width: 1000px) { .plan-layout { grid-template-columns: 1fr; } }
 .form-plan { position: sticky; top: 76px; }
 .form-plan h3 { margin-bottom: 14px; }
-.escenarios { display: grid; gap: 8px; margin-bottom: 18px; }
-.escenario {
-  text-align: left; border: 1px solid var(--linea); background: var(--tarjeta); border-radius: 10px; padding: 10px 12px;
-  display: flex; flex-direction: column; gap: 4px;
-}
-.escenario[aria-pressed="true"] { border-color: var(--ungs); box-shadow: inset 0 0 0 1px var(--ungs); background: #fbfeff; }
-.escenario small { color: var(--suave); }
 .caminos-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
 .camino-tab {
   border: 1px solid var(--linea); background: var(--tarjeta); border-radius: 10px; padding: 10px 14px; text-align: left;
@@ -275,15 +264,6 @@ details.pendientes summary { cursor: pointer; color: var(--ungs); font-weight: 6
 .filtros .campo { margin: 0; min-width: 180px; }
 .comision-linea { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 
-/* ---------- perfil / aulas ---------- */
-.dos-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
-@media (max-width: 900px) { .dos-col { grid-template-columns: 1fr; } }
-.estrellas { display: inline-flex; gap: 2px; }
-.estrellas button { background: none; border: 0; font-size: 22px; color: #cfd8de; padding: 0 2px; }
-.estrellas button.on { color: #f2a900; }
-.resena { padding: 12px 0; border-bottom: 1px solid var(--linea); }
-.resena:last-child { border-bottom: 0; }
-
 /* Las grillas no deben ensancharse por contenido largo (tablas, horarios) */
-.plan-layout > *, .avance-layout > *, .semestre-cuerpo > *, .dos-col > * { min-width: 0; }
+.plan-layout > *, .avance-layout > *, .semestre-cuerpo > * { min-width: 0; }
 @media (max-width: 1000px) { .form-plan, .panel-avance { position: static; } }

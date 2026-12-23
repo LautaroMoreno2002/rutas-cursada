@@ -1,62 +1,62 @@
-# Maqueta del front
+# Front
 
-Maqueta navegable de la web de Rutas de Cursada, hecha con HTML, CSS y JavaScript sin dependencias ni build.
-Usa **datos reales de la UNGS** y caminos calculados por la API de la rama `feature/api-fastapi`.
+Web de Rutas de Cursada, hecha con HTML, CSS y JavaScript sin dependencias ni build. Toda la información sale de la
+API (`src/api`).
 
-## Cómo abrirla
+## Cómo usarla
 
-Doble clic en `maqueta/index.html`. No necesita servidor: los datos vienen en `datos/datos.js`.
+1. Instalar las dependencias (`pip install -r requirements.txt`).
+2. **Cargar datos.** La API lee los JSON de `src/data`. Se generan con el scraping, o se pueden copiar los de ejemplo
+   (Lic. en Sistemas, Tecnicatura en Informática y la oferta del 2° semestre 2026). Ojo: la copia pisa los que ya tengas.
 
-Si preferís servirla (por ejemplo, para probar la descarga de los Excel):
+   ```bash
+   mkdir -p src/data
+   cp maqueta/datos/fuente/*.json src/data/
+   ```
 
-```bash
-python -m http.server 8080        # desde la raíz del repo
-# http://localhost:8080/maqueta/
-```
+3. Levantar la API:
+
+   ```bash
+   cd src
+   uvicorn api.main:app --reload
+   ```
+
+4. Abrir `maqueta/index.html` con doble clic.
+
+Si la API corre en otra dirección, cambiar `API_BASE` en `js/datos.js`.
 
 ## Pantallas
 
-| Ruta | Qué muestra |
-|---|---|
-| `#/` | Las 31 carreras de la UNGS agrupadas por tipo, con buscador (sin acentos ni mayúsculas) |
-| `#/carrera/{id}` | Resumen, plan de estudios con correlativas e itinerarios sugeridos. Las carreras sin plan cargado muestran un aviso |
-| `#/avance/{id}` | Árbol de correlativas: clic para aprobar (marca también las correlativas), hover para ver qué habilita y qué destraba, % de avance y lo que se puede cursar ahora |
-| `#/planificar/{id}` | Preferencias y caminos: línea de tiempo, un bloque por semestre con su grilla semanal, la tabla Cursar/Disp como en el Excel y la descarga del `.xlsx` |
-| `#/oferta/{id}` | Comisiones del 2° semestre 2026, filtrables por materia, día y turno |
-| `#/aulas` | Formulario de opinión de aulas. La oferta publicada todavía no trae aulas |
-| `#/perfil` | Historia académica con notas y promedio |
+| Ruta | Qué muestra | API |
+|---|---|---|
+| `#/` | Carreras agrupadas por tipo, con buscador | `GET /carreras` |
+| `#/carrera/{id}` | Resumen, plan con correlativas e itinerarios | `GET /carreras/{id}` |
+| `#/avance/{id}` | Árbol de correlativas: clic para marcar lo cursado, % de avance y lo que se puede cursar | `GET /carreras/{id}/correlativas` |
+| `#/planificar/{id}` | Preferencias, caminos por semestre con grilla semanal y descarga del Excel | `POST /carreras/{id}/planificar` y `/planificar/excel` |
+| `#/oferta/{id}` | Comisiones del período, filtrables por materia, día y turno | `GET /carreras/{id}/oferta` |
+| `#/aulas` | Aulas de la oferta y sus materias. Vacía si el PDF no trae aulas | `GET /aulas` |
+| `#/perfil` | Avance y materias cursadas | |
 
-Lo aprobado y las notas se guardan en el navegador, para que la maqueta se sienta real. Los botones que guardarían
-en la API (opinar, armar caminos con cualquier combinación) muestran un aviso.
+- **Cursada** quiere decir regularizada o aprobada: para cursar la siguiente alcanza con tener la correlativa
+  regularizada.
+- Lo que marcás se guarda en el navegador, porque la API todavía no tiene login. Se manda en cada pedido de
+  planificación.
 
-## Datos
+## Datos de ejemplo
 
 ```
 maqueta/datos/
-├── fuente/                         # datos con el formato EXACTO que generan los scripts
-│   ├── carreras_ungs.py            # listado real de carreras + plan e itinerario de la Tecnicatura en Informática
-│   ├── oferta_s2_2026.py           # oferta real del 2° semestre 2026 (comisiones, días, horarios)
-│   ├── carreras.json               # salida de extractor-carreras.py
-│   ├── periodo_con_materias.json   # salida de leer-periodo.py
-│   └── periodo_meta.json
-├── api/                            # respuestas de la API (lo que consume el front)
-├── datos.js                        # todo api/ en un solo archivo, para abrir sin servidor
-└── generar.py                      # regenera todo lo anterior y los Excel de ejemplo
+├── fuente/       # JSON con el formato exacto de los scripts (lo que se copia a src/data)
+├── api/          # respuestas de la API de ejemplo, como referencia (la web no las usa)
+├── datos.js      # lo mismo en un solo archivo (la web no lo usa)
+└── generar.py    # regenera todo lo anterior y los Excel de ejemplo
 ```
 
-- **Carreras:** listado de https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras. Hay planes completos de la
-  Lic. en Sistemas y de la Tecnicatura en Informática, relevados el 22/12/2026.
-- **Oferta:** [Oferta-Academica-2-2026-v03.pdf](https://www.ungs.edu.ar/wp-content/uploads/2026/07/Oferta-Academica-2-2026-v03.pdf).
+Para regenerarlos: `python maqueta/datos/generar.py`
+
+- Los planes se relevaron el 22/12/2026 de https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras.
+- La oferta sale de [Oferta-Academica-2-2026-v03.pdf](https://www.ungs.edu.ar/wp-content/uploads/2026/07/Oferta-Academica-2-2026-v03.pdf).
   Los horarios se leyeron del PDF de forma automática: conviene contrastarlos antes de tomarlos como definitivos.
-- `carreras.json` y `periodo_con_materias.json` se generan pasando los datos por los propios scripts
-  (`extractor-carreras.py` y `leer-periodo.py`), así que tienen su formato exacto y sirven para probar la API.
-
-Para regenerar todo hace falta una copia de la rama de la API:
-
-```bash
-git worktree add ../rutas-api feature/api-fastapi
-python maqueta/datos/generar.py ../rutas-api
-```
 
 ## Lo que muestran los datos reales
 
@@ -70,18 +70,6 @@ python maqueta/datos/generar.py ../rutas-api
 - En la Tecnicatura (plan 2025) varias materias se llaman distinto que en la oferta ("Organización del Computador" vs
   "Organización del Computador I"), y el propio itinerario de la web usa el nombre viejo. Esas materias quedan sin
   horario. Hay que decidir si se resuelve con alias.
-
-## Conectar con la API
-
-Todas las vistas piden los datos a `js/datos.js`. Para usar la API real:
-
-```js
-const USAR_API = true;
-const API_BASE = "http://localhost:8000";
-```
-
-Cada función ya apunta al endpoint correspondiente (`/carreras`, `/carreras/{id}`, `/carreras/{id}/correlativas`,
-`/carreras/{id}/oferta`, `POST /carreras/{id}/planificar`). La API ya tiene CORS habilitado.
 
 ## Excel de ejemplo
 

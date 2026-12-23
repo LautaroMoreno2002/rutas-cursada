@@ -1,10 +1,7 @@
-/* Router y estado de la maqueta */
+/* Router y estado de la web */
 const Estado = {
   carrera: "licenciatura-en-sistemas",
-  aprobadas: {},       // { carreraId: Set(ids) }
-  notas: {},           // { materiaId: nota }
-  escenario: "ultimo-tramo-trabaja",
-  camino: 0,
+  aprobadas: {},       // { carreraId: Set(ids) }  materias regularizadas o aprobadas
   cache: new Map(),
 };
 
@@ -12,7 +9,7 @@ const Estado = {
 const guardar = () => {
   try {
     localStorage.setItem("rutas-maqueta", JSON.stringify({
-      carrera: Estado.carrera, notas: Estado.notas,
+      carrera: Estado.carrera,
       aprobadas: Object.fromEntries(Object.entries(Estado.aprobadas).map(([k, v]) => [k, [...v]])),
     }));
   } catch (_) { /* sin almacenamiento: queda en memoria */ }
@@ -21,7 +18,6 @@ try {
   const g = JSON.parse(localStorage.getItem("rutas-maqueta") || "null");
   if (g) {
     Estado.carrera = g.carrera || Estado.carrera;
-    Estado.notas = g.notas || {};
     Object.entries(g.aprobadas || {}).forEach(([k, v]) => (Estado.aprobadas[k] = new Set(v)));
   }
 } catch (_) { /* nada */ }
@@ -31,6 +27,27 @@ async function cacheado(clave, fn) {
   return Estado.cache.get(clave);
 }
 const aprobadasDe = (id) => (Estado.aprobadas[id] ||= new Set());
+
+const listaCarreras = () => cacheado("carreras", Datos.carreras);
+
+/** Devuelve la carrera pedida o, si no tiene plan cargado, la primera que lo tenga. */
+async function carreraConPlan(id) {
+  const conPlan = (await listaCarreras()).filter((c) => c.plan_cargado);
+  if (!conPlan.length) throw new Error("La API no tiene carreras cargadas. Mirá \"Cargar datos\" en maqueta/README.md");
+  const c = conPlan.find((x) => x.id === id) || conPlan[0];
+  Estado.carrera = c.id;
+  return c.id;
+}
+
+const semestreSiguiente = ({ anio, semestre }) => (semestre === 1 ? { anio, semestre: 2 } : { anio: anio + 1, semestre: 1 });
+
+function descargar(blob, nombre) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 
 /** Recalcula estados y avance en el cliente (como hace GET /carreras/{id}/correlativas). */
 function calcularGrafo(base, detalle, aprobadas) {
@@ -56,27 +73,26 @@ function calcularGrafo(base, detalle, aprobadas) {
 /* ------------------------------------------------------------ rutas */
 const rutas = {
   async inicio() {
-    const carreras = await cacheado("carreras", Datos.carreras);
+    const carreras = await listaCarreras();
     render(Vistas.inicio(carreras), "inicio");
     Vistas.inicio.montar();
   },
 
   async carrera(id, pestana = "resumen") {
-    const carreras = await cacheado("carreras", Datos.carreras);
+    const carreras = await listaCarreras();
     const c = carreras.find((x) => x.id === id);
     if (!c) return render(`<div class="vacio tarjeta">No existe esa carrera. <a href="#/">Volver</a></div>`, "inicio");
-    if (!Datos.tienePlan(id)) return render(Vistas.carreraSinPlan(c), "inicio");
     const det = await cacheado(`det-${id}`, () => Datos.carrera(id));
+    if (!c.plan_cargado) return render(Vistas.carreraSinPlan(det), "inicio");
     Estado.carrera = id;
     render(Vistas.carrera(det, pestana), "inicio");
     Vistas.carrera.montar(det);
   },
 
-  async avance(id = Estado.carrera) {
-    if (!Datos.tienePlan(id)) id = "licenciatura-en-sistemas";
-    Estado.carrera = id;
+  async avance(id) {
+    id = await carreraConPlan(id || Estado.carrera);
     const [carreras, det, base] = await Promise.all([
-      cacheado("carreras", Datos.carreras), cacheado(`det-${id}`, () => Datos.carrera(id)),
+      listaCarreras(), cacheado(`det-${id}`, () => Datos.carrera(id)),
       cacheado(`cor-${id}`, () => Datos.correlativas(id))]);
     const aprob = aprobadasDe(id);
     const g = calcularGrafo(base, det, aprob);
@@ -124,69 +140,69 @@ const rutas = {
     arbol.scrollLeft = scroll.x;
   },
 
-  async planificar(id = Estado.carrera) {
-    if (!Datos.tienePlan(id)) id = "licenciatura-en-sistemas";
-    Estado.carrera = id;
-    const [carreras, escenarios] = await Promise.all([cacheado("carreras", Datos.carreras), cacheado("esc", Datos.escenarios)]);
-    const deCarrera = escenarios.filter((e) => e.carrera === id);
-    if (!deCarrera.some((e) => e.id === Estado.escenario)) Estado.escenario = deCarrera[0]?.id;
-    render(Vistas.planificar(carreras, id, escenarios, Estado.escenario, aprobadasDe(id).size), "planificar");
+  async planificar(id) {
+    id = await carreraConPlan(id || Estado.carrera);
+    const [carreras, det, periodo] = await Promise.all([
+      listaCarreras(), cacheado(`det-${id}`, () => Datos.carrera(id)), cacheado("periodo", Datos.periodo)]);
+    // solo ids del plan: lo guardado en el navegador puede ser de una versión anterior
+    const cursadas = det.plan_estudios.map((m) => m.id).filter((x) => aprobadasDe(id).has(x));
+    const inicios = [periodo, semestreSiguiente(periodo)];
+    render(Vistas.planificar(carreras, id, inicios, cursadas.length), "planificar");
+    const resultado = $("#resultado");
+    if (cursadas.length === det.plan_estudios.length) {
+      $("#btn-planificar").disabled = true;
+      resultado.innerHTML = `<div class="tarjeta vacio">🎓 Ya cursaste todas las materias del plan.</div>`;
+      return;
+    }
 
-    const mostrar = async (escId) => {
-      Estado.escenario = escId;
-      const e = escenarios.find((x) => x.id === escId);
-      $$(".escenario").forEach((b) => b.setAttribute("aria-pressed", b.dataset.escenario === escId));
-      const res = await cacheado(`esc-${escId}`, () => Datos.escenario(escId));
-      // reflejar en el formulario las preferencias del escenario
-      const pref = res.pedido.preferencias;
-      $("#max-materias").value = pref.max_materias ?? 3;
-      $("#out-max").textContent = $("#max-materias").value;
-      $("#trabaja").checked = !!pref.trabaja;
-      const turnos = pref.turnos?.length ? pref.turnos : pref.trabaja ? ["noche"] : ["manana", "tarde", "noche"];
-      $$("input[name=turno]").forEach((c) => (c.checked = turnos.includes(c.value)));
-      if (e.carrera !== $("#plan-carrera").value) $("#plan-carrera").value = e.carrera;
-      const pintar = () => {
-        $("#resultado").innerHTML = `<div class="nota info"><span>👤</span><span><b>${esc(res.titulo)}</b> · ${res.avance.porcentaje_materias}% aprobado</span></div>`
-          + Vistas.camino(res, Estado.camino, e.excel);
-        $$("[data-camino]").forEach((b) => b.addEventListener("click", () => { Estado.camino = +b.dataset.camino; pintar(); }));
-        $$("[data-ir]").forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
-      };
-      Estado.camino = Math.min(Estado.camino, res.planes.length - 1);
-      pintar();
+    const marcados = (nombre) => $$(`input[name=${nombre}]:checked`).map((c) => c.value);
+    const armarPedido = () => {
+      const turnos = marcados("turno"), dias = marcados("dia").map(Number);
+      if (!turnos.length || !dias.length) return null;
+      const inicio = inicios[+marcados("inicio")[0]];
+      return { aprobadas: cursadas, preferencias: {
+        inicio_anio: inicio.anio, inicio_semestre: inicio.semestre,
+        max_materias: +$("#max-materias").value, trabaja: $("#trabaja").checked, turnos, dias } };
     };
 
-    $$(".escenario").forEach((b) => b.addEventListener("click", () => { Estado.camino = 0; mostrar(b.dataset.escenario); }));
+    const mostrar = (res, pedido, camino = 0) => {
+      resultado.innerHTML = Vistas.camino(res, camino);
+      $$("[data-camino]", resultado).forEach((b) => b.addEventListener("click", () => mostrar(res, pedido, +b.dataset.camino)));
+      $$("[data-ir]", resultado).forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
+      $("#btn-excel").addEventListener("click", async (e) => {
+        const boton = e.currentTarget;
+        boton.disabled = true;
+        try { descargar(await Datos.excel(id, pedido), `rutas-${id}.xlsx`); } catch (err) { toast(err.message); }
+        boton.disabled = false;
+      });
+    };
+
+    const calcular = async () => {
+      const pedido = armarPedido();
+      if (!pedido) return toast("Elegí al menos un turno y un día");
+      $("#btn-planificar").disabled = true;
+      resultado.innerHTML = `<div class="tarjeta vacio">Armando caminos…</div>`;
+      try {
+        const res = await Datos.planificar(id, pedido);
+        if (resultado.isConnected) mostrar(res, pedido);
+      } catch (err) {
+        resultado.innerHTML = `<div class="nota error"><span>⚠</span><span>${esc(err.message)}</span></div>`;
+      }
+      if (resultado.isConnected) $("#btn-planificar").disabled = false;
+    };
+
     $("#plan-carrera").addEventListener("change", (e) => (location.hash = `#/planificar/${e.target.value}`));
     $("#max-materias").addEventListener("input", (e) => ($("#out-max").textContent = e.target.value));
     $("#trabaja").addEventListener("change", (e) => {
       if (e.target.checked) $$("input[name=turno]").forEach((c) => (c.checked = c.value === "noche"));
     });
-    $("#btn-planificar").addEventListener("click", () => {
-      const turnos = $$("input[name=turno]:checked").map((c) => c.value);
-      const max = +$("#max-materias").value;
-      const trabaja = $("#trabaja").checked;
-      // elegir el escenario precalculado más parecido (en producción: POST /planificar)
-      const candidatos = escenarios.filter((x) => x.carrera === id);
-      const puntaje = async (x) => {
-        const p = (await cacheado(`esc-${x.id}`, () => Datos.escenario(x.id))).pedido.preferencias;
-        const t = p.turnos?.length ? p.turnos : p.trabaja ? ["noche"] : ["manana", "tarde", "noche"];
-        return (p.max_materias === max) + 2 * (!!p.trabaja === trabaja) + 2 * (t.sort().join() === turnos.sort().join());
-      };
-      Promise.all(candidatos.map(puntaje)).then((ps) => {
-        const mejor = candidatos[ps.indexOf(Math.max(...ps))];
-        toast("Maqueta: se muestra el camino precalculado más parecido a tus preferencias");
-        Estado.camino = 0;
-        mostrar(mejor.id);
-      });
-    });
-    if (Estado.escenario) mostrar(Estado.escenario);
-    else $("#resultado").innerHTML = `<div class="tarjeta vacio">No hay caminos precalculados para esta carrera.</div>`;
+    $("#btn-planificar").addEventListener("click", calcular);
+    calcular();     // primer resultado con las preferencias por defecto
   },
 
-  async oferta(id = Estado.carrera) {
-    if (!Datos.tienePlan(id)) id = "licenciatura-en-sistemas";
-    Estado.carrera = id;
-    const [carreras, of] = await Promise.all([cacheado("carreras", Datos.carreras), cacheado(`of-${id}`, () => Datos.oferta(id))]);
+  async oferta(id) {
+    id = await carreraConPlan(id || Estado.carrera);
+    const [carreras, of] = await Promise.all([listaCarreras(), cacheado(`of-${id}`, () => Datos.oferta(id))]);
     render(Vistas.oferta(carreras, id, of), "oferta");
     const pintar = () => ($("#of-cuerpo").innerHTML = Vistas.filasOferta(of.materias, $("#of-q").value, $("#of-dia").value, $("#of-turno").value));
     ["#of-q", "#of-dia", "#of-turno"].forEach((s) => $(s).addEventListener("input", pintar));
@@ -195,34 +211,16 @@ const rutas = {
   },
 
   async aulas() {
-    const periodo = await cacheado("periodo", Datos.periodo);
-    render(Vistas.aulas(periodo), "aulas");
-    let puntaje = 0;
-    $$("#res-estrellas button").forEach((b) => b.addEventListener("click", () => {
-      puntaje = +b.dataset.n;
-      $$("#res-estrellas button").forEach((x) => x.classList.toggle("on", +x.dataset.n <= puntaje));
-    }));
-    $("#btn-resena").addEventListener("click", () => {
-      if (!$("#res-aula").value.trim() || !puntaje) return toast("Completá el aula y el puntaje");
-      toast("Maqueta: la opinión se enviaría a la API (POST /resenas)");
-    });
+    const [periodo, aulas] = await Promise.all([cacheado("periodo", Datos.periodo), cacheado("aulas", Datos.aulas)]);
+    render(Vistas.aulas(periodo, aulas), "aulas");
   },
 
   async perfil() {
-    const id = Datos.tienePlan(Estado.carrera) ? Estado.carrera : "licenciatura-en-sistemas";
-    const det = await cacheado(`det-${id}`, () => Datos.carrera(id));
-    const base = await cacheado(`cor-${id}`, () => Datos.correlativas(id));
+    const id = await carreraConPlan(Estado.carrera);
+    const [det, base] = await Promise.all([
+      cacheado(`det-${id}`, () => Datos.carrera(id)), cacheado(`cor-${id}`, () => Datos.correlativas(id))]);
     const aprob = aprobadasDe(id);
-    const g = calcularGrafo(base, det, aprob);
-    const materias = det.plan_estudios.map((m) => ({ ...m, aprobada: aprob.has(m.id) }));
-    render(Vistas.perfil(det, materias, Estado.notas, g.av), "perfil");
-    $$(".nota-input").forEach((inp) => inp.addEventListener("change", () => {
-      const v = inp.value === "" ? null : Math.max(0, Math.min(10, +inp.value));
-      if (v === null) delete Estado.notas[inp.dataset.id]; else Estado.notas[inp.dataset.id] = v;
-      guardar();
-      const con = materias.filter((m) => m.aprobada && Estado.notas[m.id] != null);
-      $("#promedio").textContent = con.length ? (con.reduce((s, m) => s + Estado.notas[m.id], 0) / con.length).toFixed(2) : "—";
-    }));
+    render(Vistas.perfil(det, det.plan_estudios.filter((m) => aprob.has(m.id)), calcularGrafo(base, det, aprob).av), "perfil");
   },
 };
 
@@ -253,11 +251,6 @@ $(".menu-btn").addEventListener("click", () => {
   $(".menu-btn").setAttribute("aria-expanded", abierto);
 });
 window.addEventListener("hashchange", navegar);
-Datos.periodo().then((p) => ($("#pie-periodo").textContent = `${p.semestre}° semestre ${p.anio}`)).catch(() => {});
+Datos.periodo().then((p) => ($("#pie-periodo").textContent = `${p.semestre}° semestre ${p.anio}`)).catch(() => {});   // si la API no responde, el error lo muestra navegar()
 
-// Primera visita: precargar el ejemplo "último tramo" para que el árbol no arranque vacío
-if (!Object.keys(Estado.aprobadas).length && window.DATOS) {
-  const esc0 = window.DATOS["escenarios/ultimo-tramo-trabaja"];
-  if (esc0) Estado.aprobadas["licenciatura-en-sistemas"] = new Set(esc0.pedido.aprobadas);
-}
 navegar();

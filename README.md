@@ -92,10 +92,10 @@ Como resultado se obtendrá el archivo PDF descargado y un archivo Excel con los
 
 ---
 
-## Maqueta del front y Excel de ejemplo
+## Front y Excel de ejemplo
 
-- `maqueta/`: maqueta navegable de la web, con datos reales de la UNGS. Se abre con doble clic en
-  `maqueta/index.html`. Ver [`maqueta/README.md`](maqueta/README.md).
+- `maqueta/`: la web, conectada a la API. Con la API levantada se abre con doble clic en `maqueta/index.html`.
+  Ver [`maqueta/README.md`](maqueta/README.md).
 - `ejemplos-excel/`: caminos de cursada de ejemplo con el formato de la planilla de rutas, calculados con los planes y
   la oferta real del 2° semestre 2026.
 

@@ -1,4 +1,4 @@
-/* Vistas de la maqueta: cada función devuelve HTML (string) y, si hace falta, engancha eventos en `montar`. */
+/* Vistas: cada función devuelve HTML (string) y, si hace falta, engancha eventos en `montar`. */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -43,17 +43,17 @@ Vistas.inicio = (carreras) => {
   <section class="hero">
     <div>
       <h1>Armá tu camino hasta el título</h1>
-      <p class="lead">Elegí tu carrera, marcá lo que ya aprobaste y te proponemos qué cursar cada semestre,
+      <p class="lead">Elegí tu carrera, marcá lo que ya cursaste y te proponemos qué cursar cada semestre,
         con horarios reales y sin superposiciones. Después lo descargás en Excel.</p>
       <form class="buscar" role="search" onsubmit="return false">
         <label class="oculto" for="buscar-carrera">Buscar carrera</label>
         <input id="buscar-carrera" type="search" placeholder="Buscar carrera… (ej. sistemas, ingeniería)" autocomplete="off">
       </form>
-      <p class="tenue" style="margin-top:8px">${carreras.length} carreras de la UNGS · ${conPlan} con plan de estudios cargado en esta maqueta</p>
+      <p class="tenue" style="margin-top:8px">${carreras.length} ${carreras.length === 1 ? "carrera cargada" : "carreras cargadas"} · ${conPlan} con plan de estudios</p>
     </div>
     <div class="pasos">
       <div class="tarjeta paso"><b class="n">1</b><div><b>Elegí tu carrera</b><p class="suave">Plan, correlativas, itinerario y ámbitos de desempeño.</p></div></div>
-      <div class="tarjeta paso"><b class="n">2</b><div><b>Marcá lo aprobado</b><p class="suave">En el árbol de correlativas ves tu avance y qué se destraba.</p></div></div>
+      <div class="tarjeta paso"><b class="n">2</b><div><b>Marcá lo que ya cursaste</b><p class="suave">En el árbol de correlativas ves tu avance y qué se destraba.</p></div></div>
       <div class="tarjeta paso"><b class="n">3</b><div><b>Planificá y exportá</b><p class="suave">Turno, días, materias por semestre, si trabajás… y descargás el Excel.</p></div></div>
     </div>
   </section>
@@ -67,9 +67,8 @@ Vistas.inicio = (carreras) => {
              data-nombre="${esc(c.nombre.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))}">
             <b>${esc(c.nombre)}</b>
             <div class="meta">
-              <span class="chip ungs" title="${esc(c.instituto_nombre)}">${esc(c.instituto)}</span>
-              <span class="chip">${esc(c.duracion)}</span>
-              <span class="chip">${esc(c.modalidad)}</span>
+              ${c.duracion ? `<span class="chip">${esc(c.duracion)}</span>` : ""}
+              ${c.modalidad ? `<span class="chip">${esc(c.modalidad)}</span>` : ""}
               ${c.plan_cargado ? `<span class="chip ok">${c.cantidad_materias} materias</span>` : `<span class="chip">Plan sin cargar</span>`}
             </div>
           </a>`).join("")}
@@ -100,8 +99,8 @@ Vistas.inicio.montar = () => {
 Vistas.carreraSinPlan = (c) => `
   <div class="miga"><a href="#/">Carreras</a> › ${esc(c.nombre)}</div>
   <div class="cabecera"><div><h1>${esc(c.nombre)}</h1>
-    <p class="suave">${esc(c.instituto_nombre)} · ${esc(c.modalidad)} · ${esc(c.duracion)}</p></div>
-    <a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Ver en ungs.edu.ar ↗</a></div>
+    <p class="suave">${[c.modalidad, c.duracion].filter(Boolean).map(esc).join(" · ")}</p></div>
+    ${c.url ? `<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Ver en ungs.edu.ar ↗</a>` : ""}</div>
   <div class="tarjeta vacio">
     <h2>Todavía no cargamos el plan de esta carrera</h2>
     <p style="margin-top:8px">Cuando corra el scraping de carreras (<code>POST /scraping/carreras</code>) va a aparecer acá
@@ -121,7 +120,7 @@ Vistas.carrera = (c, pestana) => {
         <td>${esc(m.regimen || "")}${m.regimen === "Anual" ? ` <span class="chip alerta">2 semestres</span>` : ""}</td>
         <td class="num">${m.carga_semanal ?? ""}</td><td class="num">${m.carga_total ?? ""}</td>
         <td>${m.correlativas.map((r) => `<span class="chip" style="margin:2px">${esc(r.nombre)}</span>`).join("")}
-            ${m.requiere_cantidad_materias ? `<span class="chip info">${m.requiere_cantidad_materias} materias aprobadas</span>` : ""}
+            ${m.requiere_cantidad_materias ? `<span class="chip info">${m.requiere_cantidad_materias} materias cursadas</span>` : ""}
             ${!m.correlativas.length && !m.requiere_cantidad_materias ? `<span class="tenue">—</span>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>`;
   } else if (pestana === "itinerario") {
@@ -152,7 +151,7 @@ Vistas.carrera = (c, pestana) => {
     <div class="cabecera">
       <div><h1>${esc(c.nombre)}</h1><p class="suave">Título: ${esc(c.titulo || "—")}</p></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="btn" href="#/avance/${esc(c.id)}">Marcar materias aprobadas</a>
+        <a class="btn" href="#/avance/${esc(c.id)}">Marcar materias cursadas</a>
         <a class="btn primario" href="#/planificar/${esc(c.id)}">Planificar cursada</a>
       </div>
     </div>
@@ -205,9 +204,9 @@ function svgArbol(nodos, aristas) {
   });
   nodos.forEach((n) => {
     const { x, y } = pos.get(n.id);
-    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual" : ""}${n.requiere ? ` · ${n.requiere} aprobadas` : ""}`;
+    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual" : ""}${n.requiere ? ` · ${n.requiere} cursadas` : ""}`;
     p.push(`<g class="nodo ${n.estado}" data-id="${esc(n.id)}" tabindex="0" role="checkbox" aria-checked="${n.estado === "aprobada"}"
-      aria-label="${esc(n.nombre)}, ${n.estado}"><title>${esc(n.nombre)}</title>
+      aria-label="${esc(n.nombre)}, ${n.estado === "aprobada" ? "cursada" : n.estado}"><title>${esc(n.nombre)}</title>
       <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="9"/>
       ${partir(n.nombre, 28).map((l, i) => `<text x="${x + 9}" y="${y + 17 + i * 14}" font-weight="600">${esc(l)}</text>`).join("")}
       <text class="info" x="${x + 9}" y="${y + H - 7}">${esc(info)}</text></g>`);
@@ -218,7 +217,8 @@ function svgArbol(nodos, aristas) {
 
 Vistas.avance = (carreras, id, grafo, av, disponibles) => `
   <div class="cabecera"><div><h1>Mi avance</h1>
-    <p class="suave">Tocá una materia para marcarla como aprobada (también se marcan sus correlativas).
+    <p class="suave">Tocá las materias que ya tenés regularizadas o aprobadas (también se marcan sus correlativas).
+      Para cursar la siguiente alcanza con tenerla regularizada.
       Pasá el mouse para ver qué la habilita y qué destraba.</p></div></div>
   <div class="avance-layout">
     <aside class="panel-avance">
@@ -229,7 +229,7 @@ Vistas.avance = (carreras, id, grafo, av, disponibles) => `
           ${av.horas_aprobadas} de ${av.horas_totales} hs (${av.porcentaje_horas}%)</p>
         ${barraAvance(av)}
         <div class="leyenda" style="margin-top:14px">
-          <span class="chip ok">Aprobada</span><span class="chip info">Disponible</span><span class="chip">Bloqueada</span>
+          <span class="chip ok">Cursada</span><span class="chip info">Disponible</span><span class="chip">Bloqueada</span>
         </div>
       </div>
       <div class="tarjeta pad">
@@ -291,7 +291,7 @@ function vistaSemestre(s, i) {
   </article>`;
 }
 
-Vistas.camino = (res, idx, excel) => {
+Vistas.camino = (res, idx) => {
   const p = res.planes[idx];
   const estimados = p.semestres.some((s) => s.fuente_oferta !== "real");
   return `
@@ -302,9 +302,9 @@ Vistas.camino = (res, idx, excel) => {
       </button>`).join("")}</div>
     <div class="resumen-plan">
       <p class="suave">${esc(p.descripcion)}</p>
-      <a class="btn" href="../ejemplos-excel/${encodeURIComponent(excel)}" download>⬇ Descargar Excel</a>
+      <button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
     </div>
-    ${p.sin_ubicar.length ? `<div class="nota error"><span>⚠</span><span><b>No se pudieron ubicar ${p.sin_ubicar.length} materias</b> con estas preferencias:
+    ${p.sin_ubicar.length ? `<div class="nota error"><span>⚠</span><span><b>Materias sin ubicar (${p.sin_ubicar.length})</b> con estas preferencias:
       ${p.sin_ubicar.map((m) => esc(m.nombre)).join(", ")}. Probá sumar turnos o días.</span></div>` : ""}
     ${estimados ? `<div class="nota alerta"><span>ℹ</span><span>Solo está publicada la oferta del ${res.periodo_oferta.semestre}° semestre ${res.periodo_oferta.anio}.
       Para los semestres siguientes se usa como estimación; las materias que no figuran se ubican "a confirmar".</span></div>` : ""}
@@ -315,17 +315,17 @@ Vistas.camino = (res, idx, excel) => {
     ${p.semestres.map(vistaSemestre).join("")}`;
 };
 
-Vistas.planificar = (carreras, id, escenarios, actual, aprobadas) => `
+Vistas.planificar = (carreras, id, inicios, cursadas) => `
   <div class="cabecera"><div><h1>Planificar cursada</h1>
     <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.</p></div></div>
   <div class="plan-layout">
     <form class="tarjeta pad form-plan" id="form-plan" onsubmit="return false">
       <h3>Tus preferencias</h3>
       ${selectorCarrera(carreras, id, "plan-carrera")}
-      <p class="tenue" style="margin:-6px 0 14px">${aprobadas} materias marcadas como aprobadas · <a href="#/avance/${esc(id)}">editar</a></p>
+      <p class="tenue" style="margin:-6px 0 14px">${cursadas} materias marcadas como cursadas · <a href="#/avance/${esc(id)}">editar</a></p>
       <div class="campo"><span>Empiezo en</span>
-        <div class="segmentado"><label><input type="radio" name="sem" value="2" checked> 2° sem. 2026</label>
-          <label><input type="radio" name="sem" value="1"> 1° sem. 2027</label></div></div>
+        <div class="segmentado">${inicios.map((x, i) =>
+        `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></div>
       <label class="campo"><span>Materias por semestre: <output id="out-max">3</output></span>
         <input type="range" min="1" max="6" value="3" id="max-materias" style="accent-color:var(--ungs)"></label>
       <label class="interruptor"><input type="checkbox" id="trabaja"> Trabajo (noche y sábados)</label>
@@ -336,12 +336,6 @@ Vistas.planificar = (carreras, id, escenarios, actual, aprobadas) => `
       <div class="campo"><span>Días</span><div class="segmentado">${DIAS_CORTOS.map((d, i) =>
         `<label><input type="checkbox" name="dia" value="${i + 1}" checked> ${d}</label>`).join("")}</div></div>
       <button class="btn primario" id="btn-planificar" style="width:100%;justify-content:center">Armar caminos</button>
-      <p class="tenue" style="margin-top:10px">En la maqueta se muestran caminos precalculados con la API. Elegí un perfil:</p>
-      <div class="escenarios" style="margin-top:8px">${escenarios.map((e) => `
-        <button type="button" class="escenario" data-escenario="${esc(e.id)}" aria-pressed="${e.id === actual}">
-          <b>${esc(e.titulo)}</b>
-          <small>${e.avance}% aprobado · ${e.finaliza ? "termina " + esc(e.finaliza.toLowerCase()) : `${e.sin_ubicar.length} materias sin ubicar`}</small>
-        </button>`).join("")}</div>
     </form>
     <section id="resultado" aria-live="polite"></section>
   </div>`;
@@ -350,7 +344,7 @@ Vistas.planificar = (carreras, id, escenarios, actual, aprobadas) => `
 Vistas.oferta = (carreras, id, of) => `
   <div class="cabecera"><div><h1>Oferta del ${of.periodo.semestre}° semestre ${of.periodo.anio}</h1>
     <p class="suave">Comisiones, días y horarios de las materias del plan.
-      <a href="${esc(of.periodo.url_pdf || "#")}" target="_blank" rel="noopener">PDF oficial ↗</a></p></div></div>
+      ${of.periodo.url_pdf ? `<a href="${esc(of.periodo.url_pdf)}" target="_blank" rel="noopener">PDF oficial ↗</a>` : ""}</p></div></div>
   <div class="filtros">
     ${selectorCarrera(carreras, id, "of-carrera")}
     <label class="campo"><span>Materia</span><input type="search" id="of-q" placeholder="Filtrar…"></label>
@@ -381,47 +375,27 @@ Vistas.filasOferta = (materias, q, dia, turno) => {
 };
 
 /* ============================================================ aulas y perfil */
-Vistas.aulas = (periodo) => `
-  <div class="cabecera"><div><h1>Aulas</h1><p class="suave">Opiniones de estudiantes sobre aulas y comisiones.</p></div></div>
-  <div class="dos-col">
-    <div class="tarjeta pad">
-      <h2 style="margin-bottom:10px">Aulas del ${periodo.semestre}° semestre ${periodo.anio}</h2>
-      <div class="vacio" style="padding:28px 8px">
-        <p><b>La oferta publicada todavía no trae aulas.</b></p>
-        <p class="suave" style="margin-top:6px">La UNGS publica primero la versión "sin aulas" del PDF. Cuando salga la versión
-          con aulas, acá vas a ver cada aula con sus materias y su puntaje promedio.</p>
-      </div>
-    </div>
-    <form class="tarjeta pad" id="form-resena" onsubmit="return false">
-      <h2 style="margin-bottom:14px">Dejar una opinión</h2>
-      <label class="campo"><span>Aula</span><input type="text" id="res-aula" placeholder="Ej. 7114" maxlength="20"></label>
-      <div class="campo"><span>Puntaje</span><div class="estrellas" id="res-estrellas">${[1, 2, 3, 4, 5].map((n) =>
-        `<button type="button" data-n="${n}" aria-label="${n} de 5">★</button>`).join("")}</div></div>
-      <label class="campo"><span>Comentario</span><textarea id="res-texto" rows="4" maxlength="500" placeholder="Ventilación, proyector, enchufes, ruido…"></textarea></label>
-      <button class="btn primario" id="btn-resena">Publicar opinión</button>
-      <p class="tenue" style="margin-top:10px">Se guardaría con <code>POST /resenas</code>.</p>
-    </form>
-  </div>`;
+Vistas.aulas = (periodo, aulas) => `
+  <div class="cabecera"><div><h1>Aulas</h1>
+    <p class="suave">Aulas del ${periodo.semestre}° semestre ${periodo.anio} y qué se cursa en cada una.</p></div></div>
+  ${aulas.length ? `<div class="tabla-env"><table class="tabla"><thead><tr><th>Aula</th><th>Edificio</th><th>Materias</th></tr></thead>
+    <tbody>${aulas.map((a) => `<tr><td><b>${esc(a.aula)}</b></td><td>${esc(a.edificacion || "—")}</td>
+      <td>${esc(a.materias.join(", "))}</td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="tarjeta vacio"><p><b>La oferta cargada todavía no trae aulas.</b></p>
+      <p class="suave" style="margin-top:6px">La UNGS publica primero el PDF sin aulas. Cuando se cargue la versión completa,
+        aparecen acá.</p></div>`}`;
 
-Vistas.perfil = (carrera, materias, notas, av) => {
-  const aprob = materias.filter((m) => m.aprobada);
-  const conNota = aprob.filter((m) => notas[m.id] != null);
-  const prom = conNota.length ? (conNota.reduce((s, m) => s + +notas[m.id], 0) / conNota.length).toFixed(2) : "—";
-  return `
-  <div class="cabecera"><div><h1>Mi perfil</h1><p class="suave">Estudiante de ejemplo · ${esc(carrera.nombre)}</p></div></div>
+Vistas.perfil = (carrera, cursadas, av) => `
+  <div class="cabecera"><div><h1>Mi perfil</h1><p class="suave">${esc(carrera.nombre)}</p></div></div>
   <div class="datos-rapidos">
     <div class="tarjeta dato"><b class="num">${av.porcentaje_materias}%</b><span>de la carrera</span></div>
-    <div class="tarjeta dato"><b class="num">${av.materias_aprobadas}/${av.materias_totales}</b><span>materias aprobadas</span></div>
-    <div class="tarjeta dato"><b class="num" id="promedio">${prom}</b><span>promedio</span></div>
-    <div class="tarjeta dato"><b class="num">${av.horas_aprobadas}</b><span>horas aprobadas</span></div>
+    <div class="tarjeta dato"><b class="num">${av.materias_aprobadas}/${av.materias_totales}</b><span>materias cursadas</span></div>
+    <div class="tarjeta dato"><b class="num">${av.horas_aprobadas}</b><span>horas cursadas</span></div>
   </div>
   <div class="tarjeta pad">
-    <div class="cabecera" style="margin-bottom:12px"><h2>Historia académica</h2>
+    <div class="cabecera" style="margin-bottom:12px"><h2>Materias cursadas</h2>
       <a class="btn chico" href="#/avance/${esc(carrera.id)}">Marcar materias en el árbol</a></div>
-    ${aprob.length ? `<div class="tabla-env"><table class="tabla"><thead><tr><th>Materia</th><th>Estado</th><th style="width:120px">Nota</th></tr></thead>
-      <tbody>${aprob.map((m) => `<tr><td>${esc(m.nombre)}</td><td><span class="chip ok">Aprobada</span></td>
-        <td><input type="number" min="0" max="10" step="1" class="nota-input" data-id="${esc(m.id)}" value="${notas[m.id] ?? ""}" aria-label="Nota de ${esc(m.nombre)}"></td></tr>`).join("")}
-      </tbody></table></div>` : `<div class="vacio">Todavía no marcaste materias aprobadas.</div>`}
-    <p class="tenue" style="margin-top:10px">Cada nota se guardaría con <code>PUT /usuarios/{id}/materias/{materia}</code>.</p>
+    ${cursadas.length ? `<ul style="margin:0;padding-left:18px">${cursadas.map((m) => `<li>${esc(m.nombre)}</li>`).join("")}</ul>`
+      : `<div class="vacio">Todavía no marcaste materias.</div>`}
+    <p class="tenue" style="margin-top:10px">Tu avance se guarda en este navegador.</p>
   </div>`;
-};
