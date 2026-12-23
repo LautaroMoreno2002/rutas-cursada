@@ -21,7 +21,8 @@ from api import config, correo, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
 from api.planificador import Fija, Preferencias, avance, planificar, seguir
-from api.usuarios import Clave, MateriaUsuario, ResenaNueva, UsuarioCambios, UsuarioNuevo
+from api.usuarios import (Clave, MateriaUsuario, ResenaNueva, RutaCambios, RutaNueva, UsuarioCambios,
+                          UsuarioNuevo)
 
 app = FastAPI(
     title="Rutas de Cursada UNGS",
@@ -34,7 +35,7 @@ app = FastAPI(
         {"name": "Cuenta", "description": "Registro, ingreso y datos del estudiante (requieren el token de la sesión)"},
         {"name": "Reseñas", "description": "Opiniones de aulas y comisiones"},
         {"name": "Planificación", "description": "Caminos por semestre y exportación a Excel"},
-        {"name": "Mi plan", "description": "El camino elegido en cada carrera, con los cambios hechos a mano"},
+        {"name": "Mis rutas", "description": "Rutas guardadas o armadas a mano. Una por carrera es la elegida"},
         {"name": "Scraping", "description": "Actualizar los datos ejecutando los scripts"},
     ],
 )
@@ -527,53 +528,119 @@ def planificar_excel(carrera_id: str, pedido: PedidoPlan,
 
 
 # ------------------------------------------------------------------ #
-# Mi plan: el camino elegido en cada carrera
+# Mis rutas: las que guardó o armó el estudiante
 # ------------------------------------------------------------------ #
-class PlanElegido(BaseModel):
-    preferencias: Preferencias = Field(default_factory=Preferencias)
-    materias: list[Fija] = Field(min_length=1, max_length=200,
-                                 description="Dónde va cada materia. Si dos se superponen, queda la primera de la lista")
+def _seguir(u: dict, c: datos.Carrera, ruta: dict, completar: bool = False) -> dict:
+    return seguir(c, usuarios.cursadas(u) & set(c.materias), Preferencias(**ruta["preferencias"]),
+                  [Fija(**m) for m in ruta["materias"]], completar)
 
 
-def _seguir(u: dict, c: datos.Carrera, p: PlanElegido) -> dict:
-    return seguir(c, usuarios.cursadas(u) & set(c.materias), p.preferencias, p.materias)
+def _buscar_ruta(u: dict, c: datos.Carrera, ruta_id: str) -> dict:
+    """Por id, o "elegida"."""
+    guardadas = usuarios.rutas(u, c.id)
+    buscada = guardadas["elegida"] if ruta_id == "elegida" else ruta_id
+    ruta = next((r for r in guardadas["lista"] if r["id"] == buscada), None)
+    if not ruta:
+        raise HTTPException(404, f"No tenés esa ruta guardada en {c.nombre}")
+    return ruta
 
 
-def _plan_guardado(carrera_id: str, u: dict) -> dict:
+def _resumenes(u: dict, c: datos.Carrera, abierta: str | None = None, res: dict | None = None) -> list[dict]:
+    """`res` es el resultado de la ruta `abierta`, para no calcularla otra vez."""
+    guardadas, lista = usuarios.rutas(u, c.id), []
+    for r in guardadas["lista"]:
+        plan = (res if r["id"] == abierta else _seguir(u, c, r))["planes"][0]
+        lista.append({"id": r["id"], "nombre": r["nombre"], "elegida": r["id"] == guardadas["elegida"],
+                      "cantidad_semestres": plan["cantidad_semestres"], "finaliza": plan["finaliza"],
+                      "sin_ubicar": len(plan["sin_ubicar"]), "guardado_en": r["guardado_en"]})
+    return lista
+
+
+def _ver_ruta(u: dict, c: datos.Carrera, ruta: dict, res: dict | None = None) -> dict:
+    res = res or _seguir(u, c, ruta)
+    res["planes"][0]["descripcion"] = ruta["nombre"]
+    return {**res, "id": ruta["id"], "nombre": ruta["nombre"], "preferencias": ruta["preferencias"],
+            "elegida": ruta["id"] == usuarios.rutas(u, c.id)["elegida"], "guardado_en": ruta["guardado_en"],
+            "rutas": _resumenes(u, c, ruta["id"], res)}
+
+
+@app.get("/yo/rutas/{carrera_id}", tags=["Mis rutas"], summary="Mis rutas en esa carrera, resumidas")
+def listar_rutas(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    return _resumenes(u, _carrera(carrera_id))
+
+
+@app.post("/yo/rutas/{carrera_id}", tags=["Mis rutas"], status_code=201,
+          summary="Guardar un camino sugerido o empezar una ruta propia (sin materias)")
+def crear_ruta(carrera_id: str, nueva: RutaNueva, u: dict = Depends(sesion.usuario_actual)):
     c = _carrera(carrera_id)
-    guardado = (u.get("planes") or {}).get(carrera_id)
-    if not guardado:
-        raise HTTPException(404, f"Todavía no elegiste un camino para {c.nombre}")
-    return {**_seguir(u, c, PlanElegido(**guardado)), "guardado_en": guardado["guardado_en"]}
+    _resolver_ids(c, [f.id for f in nueva.materias])
+    ruta = {"id": secrets.token_hex(4), **nueva.model_dump(include={"nombre", "preferencias", "materias"})}
+    res = _seguir(u, c, ruta, nueva.completar)
+    ruta.update(materias=res["materias"], guardado_en=usuarios.ahora())
+
+    def agregar(r):
+        if len(r["lista"]) >= usuarios.MAX_RUTAS:
+            raise HTTPException(422, f"Podés guardar hasta {usuarios.MAX_RUTAS} rutas por carrera. Borrá alguna que no uses")
+        ruta["nombre"] = usuarios.nombre_libre(ruta["nombre"], r["lista"])
+        r["lista"].append(ruta)
+        if nueva.elegir or not r["elegida"]:
+            r["elegida"] = ruta["id"]
+
+    return _ver_ruta(usuarios.cambiar_rutas(u["id"], carrera_id, agregar), c, ruta, res)
 
 
-@app.get("/yo/planes/{carrera_id}", tags=["Mi plan"], summary="Mi plan, al día con lo que ya cursé y la última oferta")
-def ver_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
-    return _plan_guardado(carrera_id, u)
-
-
-@app.put("/yo/planes/{carrera_id}", tags=["Mi plan"],
-         summary="Guardar el camino elegido o un cambio (mover una materia, otra comisión)")
-def guardar_plan(carrera_id: str, p: PlanElegido, u: dict = Depends(sesion.usuario_actual)):
+@app.get("/yo/rutas/{carrera_id}/{ruta_id}", tags=["Mis rutas"],
+         summary='Una ruta (o "elegida"), al día con lo que ya cursé y la última oferta')
+def ver_ruta(carrera_id: str, ruta_id: str, u: dict = Depends(sesion.usuario_actual)):
     c = _carrera(carrera_id)
-    _resolver_ids(c, [f.id for f in p.materias])
-    res = _seguir(u, c, p)
-    guardado = {"preferencias": p.preferencias.model_dump(), "materias": res["materias"], "guardado_en": usuarios.ahora()}
-    usuarios.modificar(u["id"], lambda x: x.setdefault("planes", {}).__setitem__(carrera_id, guardado))
-    return {**res, "guardado_en": guardado["guardado_en"]}
+    return _ver_ruta(u, c, _buscar_ruta(u, c, ruta_id))
 
 
-@app.delete("/yo/planes/{carrera_id}", tags=["Mi plan"], status_code=204, summary="Borrar mi plan de esa carrera")
-def borrar_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
-    usuarios.modificar(u["id"], lambda x: x.get("planes", {}).pop(carrera_id, None))
+@app.put("/yo/rutas/{carrera_id}/{ruta_id}", tags=["Mis rutas"],
+         summary="Cambiar una ruta: nombre, dónde va cada materia o completar lo que falta")
+def cambiar_ruta(carrera_id: str, ruta_id: str, cambios: RutaCambios, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(carrera_id)
+    ruta = {**_buscar_ruta(u, c, ruta_id), **cambios.model_dump(include={"nombre", "preferencias", "materias"}, exclude_none=True)}
+    res = None
+    if cambios.materias is not None or cambios.completar:
+        _resolver_ids(c, [m["id"] for m in cambios.model_dump()["materias"] or []])
+        res = _seguir(u, c, ruta, cambios.completar)
+        ruta["materias"] = res["materias"]
+    ruta["guardado_en"] = usuarios.ahora()
+
+    def reemplazar(r):
+        r["lista"] = [ruta if x["id"] == ruta["id"] else x for x in r["lista"]]
+
+    return _ver_ruta(usuarios.cambiar_rutas(u["id"], carrera_id, reemplazar), c, ruta, res)
+
+
+@app.put("/yo/rutas/{carrera_id}/{ruta_id}/elegir", tags=["Mis rutas"], summary="Que sea la ruta elegida")
+def elegir_ruta(carrera_id: str, ruta_id: str, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(carrera_id)
+    ruta = _buscar_ruta(u, c, ruta_id)
+    return _ver_ruta(usuarios.cambiar_rutas(u["id"], carrera_id, lambda r: r.update(elegida=ruta["id"])), c, ruta)
+
+
+@app.delete("/yo/rutas/{carrera_id}/{ruta_id}", tags=["Mis rutas"], status_code=204,
+            summary="Borrar una ruta. Si era la elegida, pasa a serlo la última que quede")
+def borrar_ruta(carrera_id: str, ruta_id: str, u: dict = Depends(sesion.usuario_actual)):
+    ruta = _buscar_ruta(u, _carrera(carrera_id), ruta_id)
+
+    def quitar(r):
+        r["lista"] = [x for x in r["lista"] if x["id"] != ruta["id"]]
+        if r["elegida"] == ruta["id"]:
+            r["elegida"] = r["lista"][-1]["id"] if r["lista"] else None
+
+    usuarios.cambiar_rutas(u["id"], carrera_id, quitar)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@app.get("/yo/planes/{carrera_id}/excel", tags=["Mi plan"], summary="Mi plan en Excel",
+@app.get("/yo/rutas/{carrera_id}/{ruta_id}/excel", tags=["Mis rutas"], summary="Una ruta en Excel",
          response_class=Response, responses={200: {"content": {XLSX: {}}}})
-def plan_excel(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
-    return Response(exportar(_plan_guardado(carrera_id, u)), media_type=XLSX,
-                    headers={"Content-Disposition": f'attachment; filename="mi-plan-{carrera_id}.xlsx"'})
+def ruta_excel(carrera_id: str, ruta_id: str, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(carrera_id)
+    return Response(exportar(_ver_ruta(u, c, _buscar_ruta(u, c, ruta_id))), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="mi-ruta-{carrera_id}.xlsx"'})
 
 
 # ------------------------------------------------------------------ #

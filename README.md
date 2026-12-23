@@ -172,8 +172,10 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
-| GET/PUT/DELETE | `/yo/planes/{id}` 🔒 | Mi plan en esa carrera: ver / guardar un camino o un cambio / borrar |
-| GET | `/yo/planes/{id}/excel` 🔒 | Mi plan en `.xlsx` |
+| GET/POST | `/yo/rutas/{id}` 🔒 | Mis rutas en esa carrera: listar / guardar un camino o empezar una propia |
+| GET/PUT/DELETE | `/yo/rutas/{id}/{ruta}` 🔒 | Una ruta: ver / cambiar / borrar. `elegida` sirve como `{ruta}` |
+| PUT | `/yo/rutas/{id}/{ruta}/elegir` 🔒 | Que sea la ruta elegida |
+| GET | `/yo/rutas/{id}/{ruta}/excel` 🔒 | Una ruta en `.xlsx` |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
 | POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
 | GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
@@ -230,15 +232,19 @@ Solo existe la oferta del período actual: para los semestres siguientes se usa 
 Las anuales no están en la oferta del 2° semestre: su horario fijo, si se conoce, se anota en `HORARIOS_HABITUALES`
 (`src/api/datos.py`). Hoy está el Taller de Tesina de Sistemas: jueves de 18 a 22.
 
-### Mi plan
+### Mis rutas
 
-`PUT /yo/planes/{id}` recibe las `preferencias` y dónde va cada materia:
+Se pueden guardar hasta 20 por carrera y una es la elegida. `POST /yo/rutas/{id}` recibe `nombre`, `preferencias`, `elegir`
+(por defecto `true`; la primera lo es siempre) y dónde va cada materia; sin `materias`, empieza vacía. Cada materia es:
 `{"id": "programacion-i", "anio": 2027, "semestre": 1, "comision": "COM-01 · Lunes 18 a 22"}`. `comision` es la `clave`
 que devuelven la oferta y los caminos; sin ella se busca la que mejor entre. Se respeta esa ubicación aunque quede fuera de
 los horarios o supere las materias por semestre. Si no se puede (correlativas, superposición, anuales), la materia se
 reubica y el motivo va en `avisos`. Cuando dos se superponen queda la que está primera en la lista.
 
-`GET` devuelve el plan al día: saca lo que ya se cursó y reubica lo que quedó en un semestre que ya pasó.
+Las materias que no están en la lista quedan en `sin_ubicar`. Con `"completar": true` se ubican solas, sin mover las demás.
+`proximo` es el semestre que sigue al último, con lo que se podría cursar.
+
+`GET` devuelve la ruta al día: saca lo que ya se cursó y reubica lo que quedó en un semestre que ya pasó.
 
 El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque por semestre con la grilla de 7 a 0 hs y
 la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro
