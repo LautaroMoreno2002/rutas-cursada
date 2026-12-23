@@ -41,6 +41,7 @@ Sin sesión solo se ven el ingreso, el registro y la recuperación de la contras
 | `#/avance/{id}` | Árbol de correlativas: clic para marcar lo cursado, % de avance y lo que se puede cursar |
 | `#/notas/{id}` | Regularizadas y aprobadas, notas, promedio, finales pendientes y vencimientos |
 | `#/planificar/{id}` | Caminos por semestre con grilla semanal y descarga del Excel |
+| `#/plan/{id}` | El camino elegido. Cada materia se puede pasar a otro semestre o comisión |
 | `#/oferta/{id}` | Comisiones del período, filtrables por materia, día y turno |
 | `#/aulas` | Aulas de la oferta. Vacía si el PDF no trae aulas |
 | `#/cuenta` | Datos, foto, avance y contraseña |

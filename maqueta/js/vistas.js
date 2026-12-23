@@ -51,13 +51,14 @@ function selectorCarrera(carreras, actual) {
 /* ============================================================ inicio */
 const Vistas = {};
 
-Vistas.inicio = (carreras, usuario) => {
+Vistas.inicio = (carreras, usuario, planes = []) => {
   const mias = (c) => usuario.carreras.includes(c.id);
   const grupos = {};
   carreras.filter(mias).forEach((c) => (grupos["Mis carreras"] ||= []).push(c));
   carreras.filter((c) => !mias(c)).forEach((c) => (grupos[c.tipo] ||= []).push(c));
   const conPlan = carreras.filter((c) => c.plan_cargado).length;
   return `
+  ${planes.map(([id, res]) => Vistas.loProximo(id, res)).join("")}
   <section class="hero">
     <div>
       <h1>Armá tu camino hasta el título</h1>
@@ -278,7 +279,8 @@ function grillaSemana(materias, colores) {
   return `<div class="grilla-semana" style="grid-template-rows:auto repeat(${filas},15px)" aria-hidden="true">${c.join("")}</div>`;
 }
 
-function vistaSemestre(s, i) {
+/** `ajustable`: con el botón para cambiar cada materia de semestre o de comisión (Mi plan). */
+function vistaSemestre(s, i, ajustable) {
   const colores = new Map(s.materias.map((m, k) => [m.id, COLORES[k % COLORES.length]]));
   const [cls, txt] = FUENTE[s.fuente_oferta];
   return `
@@ -291,7 +293,8 @@ function vistaSemestre(s, i) {
           <li><span class="color" style="background:${colores.get(m.id)}"></span>
             <div><b>${esc(m.nombre)}</b> ${m.continuacion ? `<span class="chip alerta">anual · 2ª parte</span>` : m.anual ? `<span class="chip alerta">anual</span>` : ""}
               <div class="det">${m.sin_horario ? "Horario a confirmar: no figura en la oferta publicada"
-                : `${esc(m.comision)} · ${esc(m.dias)} ${esc(m.horarios_texto)}`}</div></div></li>`).join("")}</ul>`
+                : `${esc(m.comision)} · ${esc(m.horario)}`}${ajustable && !m.continuacion
+                ? ` · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Cambiar ${esc(m.nombre)}">cambiar</button>` : ""}</div></div></li>`).join("")}</ul>`
           : `<p class="suave">Sin materias este semestre.</p>`}
         <details class="pendientes"><summary>Estado de las materias pendientes (como en el Excel)</summary>
           <div class="tabla-env" style="margin-top:8px"><table class="tabla tabla-pendientes apilable">
@@ -317,9 +320,17 @@ const vistaObjetivo = (o) => !o ? "" : o.viable
         `<button type="button" class="btn chico" data-sugerencia="${i}">${esc(s.texto)}</button>`).join("")}</div>` : ""}
       <p>Abajo están los mejores caminos con lo que elegiste.</p></div></div>`;
 
+const notaEstimados = (res, p) => p.semestres.some((s) => s.fuente_oferta !== "real")
+  ? `<div class="nota alerta"><span>ℹ</span><span>Solo está publicada la oferta del ${res.periodo_oferta.semestre}° semestre ${res.periodo_oferta.anio}.
+      Para los semestres siguientes se usa como estimación; las materias que no figuran se ubican "a confirmar".</span></div>` : "";
+const lineaTiempo = (p) => `
+    <div class="linea-tiempo">${p.semestres.map((s, i) => `
+      <button class="hito" data-ir="${i}"><b>${s.semestre}° ${s.anio}</b>${s.materias.length} materia${s.materias.length === 1 ? "" : "s"}</button>`).join("")}
+      ${p.finaliza ? `<span class="hito" style="background:var(--aprobada-bg);border-color:transparent"><b>🎓 Título</b>${esc(p.finaliza.toLowerCase())}</span>` : ""}
+    </div>`;
+
 Vistas.camino = (res, idx) => {
   const p = res.planes[idx];
-  const estimados = p.semestres.some((s) => s.fuente_oferta !== "real");
   return `
     ${vistaObjetivo(res.objetivo)}
     <div class="caminos-tabs" role="tablist">${res.planes.map((q, i) => `
@@ -329,17 +340,14 @@ Vistas.camino = (res, idx) => {
       </button>`).join("")}</div>
     <div class="resumen-plan">
       <p class="suave">${esc(p.descripcion)}</p>
-      <button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
+      <div class="botones"><button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
+        <button type="button" class="btn primario" id="btn-elegir">Elegir este camino</button></div>
     </div>
     ${p.sin_ubicar.length ? `<div class="nota error"><span>⚠</span><span><b>Materias sin ubicar (${p.sin_ubicar.length})</b> con estas preferencias:
       ${p.sin_ubicar.map((m) => esc(m.nombre)).join(", ")}. Probá sumar turnos o días.</span></div>` : ""}
-    ${estimados ? `<div class="nota alerta"><span>ℹ</span><span>Solo está publicada la oferta del ${res.periodo_oferta.semestre}° semestre ${res.periodo_oferta.anio}.
-      Para los semestres siguientes se usa como estimación; las materias que no figuran se ubican "a confirmar".</span></div>` : ""}
-    <div class="linea-tiempo">${p.semestres.map((s, i) => `
-      <button class="hito" data-ir="${i}"><b>${s.semestre}° ${s.anio}</b>${s.materias.length} materia${s.materias.length === 1 ? "" : "s"}</button>`).join("")}
-      ${p.finaliza ? `<span class="hito" style="background:var(--aprobada-bg);border-color:transparent"><b>🎓 Título</b>${esc(p.finaliza.toLowerCase())}</span>` : ""}
-    </div>
-    ${p.semestres.map(vistaSemestre).join("")}`;
+    ${notaEstimados(res, p)}
+    ${lineaTiempo(p)}
+    ${p.semestres.map((s, i) => vistaSemestre(s, i)).join("")}`;
 };
 
 Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => `
@@ -359,6 +367,58 @@ Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => 
     </form>
     <section id="resultado" aria-live="polite"></section>
   </div>`;
+
+/* ============================================================ mi plan */
+Vistas.sinPlan = (carreras, id) => `
+  <div class="cabecera"><div><h1>Mi plan</h1></div></div>
+  <div class="filtros">${selectorCarrera(carreras, id)}</div>
+  <div class="tarjeta vacio"><h2>Todavía no elegiste un camino</h2>
+    <p>En Planificar compará las opciones y tocá "Elegir este camino". Acá lo vas a poder seguir y ajustar.</p>
+    <a class="btn primario" href="#/planificar/${esc(id)}">Planificar</a></div>`;
+
+/** `sinGuardar`: el plan guardado cambió solo (por lo que se cursó o por la oferta) y falta aceptarlo. */
+Vistas.plan = (carreras, id, res, { deshacer, sinGuardar }) => {
+  const p = res.planes[0];
+  return `
+  <div class="cabecera"><div><h1>Mi plan</h1>
+    <p class="suave">${!p.semestres.length ? "" : `${p.finaliza ? `Terminás en el ${esc(p.finaliza.toLowerCase())}` : "Todavía no se completa la carrera"} · ${p.cantidad_semestres} ${p.cantidad_semestres === 1 ? "semestre" : "semestres"}.`}
+      Tocá "cambiar" para mover una materia.</p></div>
+    <div class="botones"><button type="button" class="btn" id="btn-excel">⬇ Descargar Excel</button>
+      <a class="btn" href="#/planificar/${esc(id)}">Armar otro</a>
+      <button type="button" class="btn" id="btn-borrar-plan">Borrar</button></div></div>
+  <div class="filtros">${selectorCarrera(carreras, id)}</div>
+  ${res.avisos.length ? `<div class="nota alerta objetivo"><span>ℹ</span><div><b>${sinGuardar ? "Tu plan necesita ajustes" : "Se acomodó el resto del plan"}</b>
+    <ul>${res.avisos.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+    ${sinGuardar ? `<button type="button" class="btn chico" id="btn-aceptar">Guardar así</button>` : ""}</div></div>` : ""}
+  ${deshacer ? `<p class="parrafo"><button type="button" class="btn chico" id="btn-deshacer">↶ Deshacer el último cambio</button></p>` : ""}
+  ${p.sin_ubicar.length ? `<div class="nota error objetivo"><span>⚠</span><div><b>Materias sin ubicar (${p.sin_ubicar.length})</b>
+    <ul>${p.sin_ubicar.map((m) => `<li>${esc(m.nombre)} · <button type="button" class="enlace" data-cambiar="${esc(m.id)}" aria-label="Ubicar ${esc(m.nombre)}">ubicar</button></li>`).join("")}</ul></div></div>` : ""}
+  ${p.semestres.length ? lineaTiempo(p) : p.sin_ubicar.length ? "" : `<div class="tarjeta vacio">🎓 Ya cursaste todas las materias del plan.</div>`}
+  ${p.semestres.map((s, i) => vistaSemestre(s, i, true)).join("")}
+  ${notaEstimados(res, p)}
+  <dialog class="tarjeta" id="dlg-cambiar"></dialog>`;
+};
+
+/** Formulario para mover una materia. `semestres`: [{ anio, semestre }] posibles. */
+Vistas.cambiarMateria = (materia, actual, semestres, comisiones) => `
+  <form method="dialog" id="form-cambiar"><h2>${esc(materia.nombre)}</h2>
+    <label class="campo"><span>Semestre</span><select name="cuando">${semestres.map((s) => `<option value="${s.anio}-${s.semestre}"
+      ${actual && s.anio === actual.anio && s.semestre === actual.semestre ? "selected" : ""}>${s.semestre}° semestre ${s.anio}</option>`).join("")}</select></label>
+    ${comisiones.length ? `<label class="campo"><span>Comisión</span><select name="comision"><option value="">La que mejor entre</option>
+      ${[...new Set(comisiones.map((c) => c.clave))].map((c) => `<option ${c === actual?.comision ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>`
+      : `<p class="tenue parrafo">No figura en la última oferta: el horario queda a confirmar.</p>`}
+    <p class="tenue parrafo">${materia.regimen === "Anual" ? "Es anual: empieza en un 1° semestre. " : ""}Si otra materia queda superpuesta o sin su correlativa, la reubicamos y te avisamos.</p>
+    <div class="botones"><button type="submit" class="btn primario" value="guardar">Guardar cambio</button>
+      <button type="submit" class="btn" value="">Cancelar</button></div></form>`;
+
+/** Tarjeta de Inicio con lo que toca cursar según el plan guardado. */
+Vistas.loProximo = (id, res) => {
+  const s = res.planes[0].semestres[0];
+  return !s ? "" : `<div class="tarjeta pad proximo"><div><h2>Te toca cursar · ${esc(s.semestre)}° semestre ${esc(s.anio)}</h2>
+      <p class="suave">${esc(res.carrera.nombre)}</p></div>
+    <ul>${s.materias.map((m) => `<li><b>${esc(m.nombre)}</b> <span class="suave">${m.sin_horario ? "a confirmar" : esc(m.horario)}</span></li>`).join("")}</ul>
+    <a class="btn chico" href="#/plan/${esc(id)}">Ver mi plan</a></div>`;
+};
 
 /* ============================================================ oferta */
 Vistas.oferta = (carreras, id, of) => `

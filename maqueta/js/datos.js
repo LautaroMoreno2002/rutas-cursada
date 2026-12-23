@@ -40,6 +40,7 @@ const Datos = (() => {
   }[d.loc?.[1]] || `${d.msg}.`);
   const json = async (...args) => (await pedir(...args)).json();
   const de = (id) => `/carreras/${encodeURIComponent(id)}`;
+  const plan = (id) => `/yo/planes/${encodeURIComponent(id)}`;
   const entrar = async (ruta, cuerpo, metodo) => {
     const r = await json(ruta, cuerpo, metodo);
     guardarToken(r.token);
@@ -71,6 +72,11 @@ const Datos = (() => {
     guardarMateria: (id, m) => json(`/yo/materias/${encodeURIComponent(id)}`, m, "PUT"),
     aprobarRegularizadas: (carrera_id) => json("/yo/aprobadas", { carrera_id }, "PUT"),
     avance: () => json("/yo/avance"),
+    // ---- mi plan: { preferencias, materias: [{ id, anio, semestre, comision }] }
+    plan: (id) => json(plan(id)),
+    guardarPlan: (id, p) => json(plan(id), p, "PUT"),
+    borrarPlan: (id) => pedir(plan(id), undefined, "DELETE"),
+    excelDelPlan: async (id) => (await pedir(`${plan(id)}/excel`)).blob(),
     // ---- carreras y oferta
     periodo: () => json("/oferta/periodo"),
     carreras: async () => (await json("/carreras")).map((c) => ({

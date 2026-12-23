@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, time
 
 from api import almacen, config
 from api.normalizacion import (NOMBRE_DIA, clave, extraer_correlativas, formato_hora, limpiar_espacios,
@@ -90,8 +90,14 @@ class Comision:
     docentes: list[str]
     clases: list[Clase]
 
+    @property
+    def clave(self) -> str:
+        """Código y horario: hay materias con dos comisiones que llevan el mismo código."""
+        return " · ".join(filter(None, [self.codigo, horario_legible(self)]))
+
     def a_dict(self) -> dict:
-        return {"comision": self.codigo, "docentes": self.docentes, "clases": [c.a_dict() for c in self.clases]}
+        return {"comision": self.codigo, "clave": self.clave, "horario": horario_legible(self),
+                "docentes": self.docentes, "clases": [c.a_dict() for c in self.clases]}
 
 
 @dataclass
@@ -321,10 +327,26 @@ def horario_habitual(carrera: Carrera, materia: Materia) -> list[Comision]:
     return [Comision("Horario habitual", [], [Clase(*c) for c in clases])] if clases else []
 
 
+def horario_legible(comision: Comision) -> str:
+    """'Martes y Jueves 8 a 12, Viernes 18 a 20': une las clases seguidas y los días con el mismo horario."""
+    por_dia: dict[int, list[list[str]]] = {}
+    for c in sorted((c for c in comision.clases if c.sincronica), key=lambda c: (c.dia, c.inicio)):
+        rangos = por_dia.setdefault(c.dia, [])
+        if rangos and c.inicio <= rangos[-1][1]:
+            rangos[-1][1] = max(rangos[-1][1], c.fin)
+        else:
+            rangos.append([c.inicio, c.fin])
+    por_horario: dict[str, list[str]] = {}
+    for dia, rangos in por_dia.items():
+        texto = " y ".join(f"{formato_hora(time.fromisoformat(a))} a {formato_hora(time.fromisoformat(b))}" for a, b in rangos)
+        por_horario.setdefault(texto, []).append(NOMBRE_DIA[dia])
+    return (", ".join(f"{', '.join(dias[:-1])}{' y ' if dias[:-1] else ''}{dias[-1]} {texto}" for texto, dias in por_horario.items())
+            or ", ".join(sorted({c.tipo for c in comision.clases if c.tipo})))
+
+
 def texto_horarios(comision: Comision) -> tuple[str, str]:
     """('Martes - Viernes', '18 a 22') como en el Excel."""
     sinc = [c for c in comision.clases if c.sincronica]
     dias = " - ".join(NOMBRE_DIA[c.dia] for c in sinc) or ", ".join(sorted({c.tipo for c in comision.clases if c.tipo}))
-    from datetime import time as _t
-    rangos = [f"{formato_hora(_t.fromisoformat(c.inicio))} a {formato_hora(_t.fromisoformat(c.fin))}" for c in sinc]
+    rangos = [f"{formato_hora(time.fromisoformat(c.inicio))} a {formato_hora(time.fromisoformat(c.fin))}" for c in sinc]
     return dias, (rangos[0] if rangos and len(set(rangos)) == 1 else " - ".join(rangos))

@@ -11,6 +11,8 @@ Reglas:
   * En un semestre las comisiones no se superponen y respetan turnos/días, o las franjas de cada día.
   * Entre las que se pueden cursar, entran primero las anuales: perder su inscripción cuesta un año.
     Con `prioridad` se puede cambiar.
+  * Las materias fijadas a mano van primero, en su semestre y con su comisión, aunque queden fuera
+    de los horarios o superen el cupo. Lo que no se puede (correlativas, superposición) se avisa.
   * Solo hay una oferta publicada (la del período actual):
       - mismo semestre que la oferta (1° o 2°): se usan sus comisiones; si la
         materia no figura, se asume que ese semestre no se dicta;
@@ -26,7 +28,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api import objetivo
-from api.datos import (Carrera, Comision, Materia, horario_habitual, oferta_de_carrera, periodo_actual,
+from api.datos import (Carrera, Comision, Materia, horario_habitual, horario_legible, oferta_de_carrera, periodo_actual,
                        texto_horarios)
 
 TURNOS = {"manana": ("07:00", "13:00"), "tarde": ("13:00", "18:00"), "noche": ("18:00", "23:59")}
@@ -51,6 +53,14 @@ class Franja(BaseModel):
         if self.desde >= self.hasta:
             raise ValueError("cada franja tiene que terminar después de empezar")
         return self
+
+
+class Fija(BaseModel):
+    """Una materia ubicada a mano (o guardada) en un semestre del plan."""
+    id: str = Field(max_length=200)
+    anio: int = Field(ge=2000, le=2100)
+    semestre: int = Field(ge=1, le=2)
+    comision: str | None = Field(None, max_length=400, description="`clave` de la comisión. Sin ella, la que mejor entre")
 
 
 def _unir(franjas) -> list[tuple[str, str]]:
@@ -160,12 +170,16 @@ class Semestre:
 class Planificador:
     MAX_NODOS = 3_000      # tope de búsqueda por semestre: más alto no acorta los caminos y tarda mucho más
 
-    def __init__(self, carrera: Carrera, aprobadas: set[str], prefs: Preferencias):
+    def __init__(self, carrera: Carrera, aprobadas: set[str], prefs: Preferencias, fijas: list[Fija] = ()):
         self.c = carrera
         self.m = carrera.materias
         self.prefs = prefs
         self.libres = prefs.libres()
         self.aprobadas_ini = set(aprobadas) & set(self.m)
+        # el orden decide quién se queda con el lugar si dos se superponen; sin comisión, al final: se acomodan
+        self.fijas = {f.id: f for f in sorted(fijas, key=lambda f: f.comision is None)
+                      if f.id in self.m and f.id not in self.aprobadas_ini}
+        self.avisos: dict[str, str] = {}        # por qué una fija no quedó como se pidió
         self.oferta = oferta_de_carrera(carrera)
         per = periodo_actual()
         self.periodo = (int(per["anio"]), int(per["semestre"]))
@@ -233,6 +247,44 @@ class Planificador:
     def faltantes(self, m: Materia, aprobadas: set[str]) -> list[str]:
         return [self.m[r].nombre for r in m.correlativas if r not in aprobadas]
 
+    def _ubicar(self, f: Fija, aprobadas: set[str], elegidas: list[Eleccion]) -> tuple[Comision | None, str | None]:
+        """Comisión para una materia fijada en ese semestre, y el motivo si no se pudo respetar lo pedido."""
+        m = self.m[f.id]
+        if not self.habilitada(m, aprobadas):
+            faltan = self.faltantes(m, aprobadas)
+            return None, f"le falta {', '.join(faltan)}" if faltan else f"pide {m.requiere_cantidad} materias cursadas"
+        if not m.se_inscribe(f.semestre):
+            return None, "es anual y la inscripción abre solo en el 1° semestre"
+        todas = self.oferta.get(m.id) or horario_habitual(self.c, m)
+        if not todas:
+            if self.oferta and f.semestre == self.periodo[1]:
+                return None, f"no figura en la oferta del {f.semestre}° semestre"
+            return SIN_HORARIO, None
+
+        def choque(com):
+            return next((e.materia.nombre for e in elegidas if _choca(com, e.comision)), None)
+
+        motivo = None
+        if f.comision:
+            elegida = next((c for c in todas if c.clave == f.comision), None)
+            if not elegida:
+                elegida = next((c for c in todas if f.comision.startswith(c.codigo + " · ")), None)
+                motivo = f"cambió el horario de {elegida.codigo}" if elegida else f"ya no está la comisión {f.comision}"
+            if elegida and not choque(elegida):
+                return elegida, motivo
+            if elegida:
+                motivo = f"{elegida.clave} se superpone con {choque(elegida)}"
+        posibles = [c for c, _ in self._ordenadas(self.opciones(m, f.anio, f.semestre))]
+        libre = next((c for c in posibles if not choque(c)), None)
+        if libre:
+            return libre, motivo
+        return None, motivo or (f"se superpone con {choque(posibles[0])}" if posibles
+                                else "no tiene comisiones en tus días y horarios")
+
+    @staticmethod
+    def _ordenadas(ops: list[tuple[Comision, bool]]) -> list[tuple[Comision, bool]]:
+        return sorted(ops, key=lambda x: (x[1], len({c.dia for c in x[0].clases}), x[0].codigo))
+
     # -------------------------------------------------------------- #
     def combinaciones(self, candidatos, fijas: list[Eleccion], cupo: int, top: int = 3):
         maxh = self.prefs.max_horas_semanales
@@ -274,20 +326,33 @@ class Planificador:
         semestres: list[Semestre] = []
         arrastre: list[Eleccion] = []
         vacios = 0
+        fijas = dict(self.fijas)
+        self.avisos = {}
+        for mid, f in self.fijas.items():
+            if (f.anio, f.semestre) < self.inicio:
+                self.avisos[mid] = "ese semestre ya pasó y no figura como cursada"
+                del fijas[mid]
         while pendientes and len(semestres) < self.prefs.max_semestres:
             s = Semestre(anio, sem, self.fuente(anio, sem))
             s.elecciones = [Eleccion(e.materia, e.comision, True, e.sin_horario) for e in arrastre]
-            en_curso = {e.materia.id for e in arrastre}
+            de_este = [f for f in fijas.values() if (f.anio, f.semestre) == (anio, sem)]
+            for f in de_este:
+                del fijas[f.id]
+                com, motivo = self._ubicar(f, aprobadas, s.elecciones)
+                if motivo:
+                    self.avisos[f.id] = motivo
+                if com:
+                    s.elecciones.append(Eleccion(self.m[f.id], com, False, com is SIN_HORARIO))
+            en_curso = {e.materia.id for e in s.elecciones}
             candidatos = []
-            for mid in pendientes - en_curso:
+            for mid in pendientes - en_curso - set(fijas):
                 m = self.m[mid]
                 if self.habilitada(m, aprobadas):
                     ops = self.opciones(m, anio, sem)
                     if ops:
-                        ops.sort(key=lambda x: (x[1], len({c.dia for c in x[0].clases}), x[0].codigo))
-                        candidatos.append((m, ops))
+                        candidatos.append((m, self._ordenadas(ops)))
             candidatos.sort(key=lambda c: self.prioridad(c[0], estrategia))
-            cupo = self.prefs.max_materias - len(arrastre)
+            cupo = self.prefs.max_materias - len(s.elecciones)
             if cupo > 0 and candidatos:
                 combos = self.combinaciones(candidatos, s.elecciones, cupo)
                 if not semestres and excluir_primera:
@@ -298,13 +363,14 @@ class Planificador:
             arrastre = [e for e in s.elecciones if e.materia.anual and not e.continuacion]
             terminadas = {e.materia.id for e in s.elecciones if not e.materia.anual or e.continuacion}
             semestres.append(s)
-            vacios = vacios + 1 if not s.elecciones else 0
-            if vacios >= 2:
-                semestres = semestres[:-vacios]
+            vacios = 0 if s.elecciones or de_este else vacios + 1     # la que no entró acá puede ir en el que sigue
+            if vacios >= 2 and not fijas:
                 break
             aprobadas |= terminadas
             pendientes -= terminadas
             anio, sem = siguiente(anio, sem)
+        while semestres and not semestres[-1].elecciones:
+            semestres.pop()
         self._pendientes(semestres)
         return self._a_dict(estrategia, semestres, sorted(pendientes, key=lambda x: self.m[x].nombre))
 
@@ -339,7 +405,9 @@ class Planificador:
         def eleccion(e: Eleccion):
             dias, horas = texto_horarios(e.comision)
             return {"id": e.materia.id, "nombre": e.materia.nombre, "comision": e.comision.codigo,
+                    "clave": None if e.sin_horario else e.comision.clave,
                     "clases": [c.a_dict() for c in e.comision.clases], "dias": dias, "horarios_texto": horas,
+                    "horario": horario_legible(e.comision),
                     "docentes": e.comision.docentes, "carga_semanal": e.materia.carga_semanal,
                     "anual": e.materia.anual, "continuacion": e.continuacion, "sin_horario": e.sin_horario}
 
@@ -403,4 +471,41 @@ def planificar(carrera: Carrera, aprobadas: set[str], prefs: Preferencias) -> di
         "avance": avance(carrera, aprobadas),
         "objetivo": objetivo.evaluar(p, planes),
         "planes": planes,
+    }
+
+
+def seguir(carrera: Carrera, aprobadas: set[str], prefs: Preferencias, fijas: list[Fija]) -> dict:
+    """El plan guardado, puesto al día: respeta la ubicación de cada materia mientras se pueda, reubica las
+    demás y explica qué cambió. Los semestres que ya pasaron quedan afuera."""
+    per = periodo_actual()
+    actual = (int(per["anio"]), int(per["semestre"]))
+    pedido = (prefs.inicio_anio, prefs.inicio_semestre) if prefs.inicio_anio and prefs.inicio_semestre else actual
+    inicio = max(pedido, actual)
+    p = Planificador(carrera, aprobadas, prefs.model_copy(update={"inicio_anio": inicio[0], "inicio_semestre": inicio[1]}), fijas)
+    plan = p.planificar("camino_critico")
+    while plan["semestres"] and not plan["semestres"][0]["materias"]:
+        plan["semestres"].pop(0)
+    plan.update(estrategia="propio", descripcion="El camino que elegiste, con tus cambios.",
+                cantidad_semestres=len(plan["semestres"]))
+
+    donde = {m["id"]: (s, m) for s in reversed(plan["semestres"]) for m in s["materias"] if not m["continuacion"]}
+    avisos = []
+    for mid, motivo in p.avisos.items():
+        f, texto = p.fijas[mid], objetivo.etiqueta
+        s, m = donde.get(mid, (None, None))
+        if s and (s["anio"], s["semestre"]) == (f.anio, f.semestre):
+            avisos.append(f"{p.m[mid].nombre}: {motivo}. Quedó en {m['clave']}.")
+        else:
+            avisos.append(f"{p.m[mid].nombre} no va en el {texto(f.anio, f.semestre)}: {motivo}. "
+                          + (f"Pasó al {texto(s['anio'], s['semestre'])}." if s else "Quedó sin ubicar."))
+    return {
+        "carrera": {"id": carrera.id, "nombre": carrera.nombre},
+        "periodo_oferta": {"anio": actual[0], "semestre": actual[1]},
+        "inicio": {"anio": inicio[0], "semestre": inicio[1]},
+        "avance": avance(carrera, aprobadas),
+        "objetivo": None,
+        "planes": [plan],
+        "avisos": avisos,
+        "materias": [{"id": mid, "anio": s["anio"], "semestre": s["semestre"], "comision": m["clave"]}
+                     for mid, (s, m) in donde.items()],
     }

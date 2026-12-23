@@ -37,6 +37,14 @@ function descargar(blob, nombre) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/** Para botones que llaman a la API: se bloquean mientras tanto y, si falla, lo avisan. */
+const conBoton = (accion) => async (e) => {
+  const boton = e.currentTarget;
+  boton.disabled = true;
+  try { await accion(); } catch (err) { toast(err.message); }
+  boton.disabled = false;
+};
+
 /* ------------------------------------------------------------ materias cursadas */
 const esCursada = (m) => m?.estado === "aprobada" || m?.estado === "regular";
 const cursadasDe = (det) => new Set(det.plan_estudios.map((m) => m.id).filter((id) => esCursada(Estado.usuario.materias[id])));
@@ -120,7 +128,11 @@ function calcularGrafo(base, det, cursadas, periodo) {
 const rutas = {
   async inicio() {
     const carreras = await listaCarreras();
-    return { html: Vistas.inicio(carreras, Estado.usuario), seccion: "inicio", montar: Vistas.inicio.montar };
+    await cola;
+    // si un plan no se puede leer, la pantalla se muestra igual
+    const conPlan = Estado.usuario.carreras.filter((id) => Estado.usuario.planes?.[id]);
+    const planes = (await Promise.all(conPlan.map((id) => Datos.plan(id).then((r) => [id, r], () => null)))).filter(Boolean);
+    return { html: Vistas.inicio(carreras, Estado.usuario, planes), seccion: "inicio", montar: Vistas.inicio.montar };
   },
 
   async carrera(id, pestana = "resumen") {
@@ -243,12 +255,18 @@ const rutas = {
           montarPreferencias(form);
           calcular();
         }));
-        $("#btn-excel").addEventListener("click", async (e) => {
-          const excel = e.currentTarget;
-          excel.disabled = true;
-          try { descargar(await Datos.excel(id, pedido), `rutas-${id}.xlsx`); } catch (err) { toast(err.message); }
-          excel.disabled = false;
-        });
+        $("#btn-excel").addEventListener("click", conBoton(async () => descargar(await Datos.excel(id, pedido), `rutas-${id}.xlsx`)));
+        $("#btn-elegir").addEventListener("click", conBoton(async () => {
+          if (Estado.usuario.planes?.[id] && !confirm("Ya tenés un plan para esta carrera. ¿Reemplazarlo por este camino?")) return;
+          await cola;     // el plan se guarda con lo último que se marcó
+          const materias = res.planes[camino].semestres.flatMap((s) => s.materias.filter((m) => !m.continuacion)
+            .map((m) => ({ id: m.id, anio: s.anio, semestre: s.semestre, comision: m.clave })));
+          if (!materias.length) throw new Error("Este camino no tiene materias: probá con otros horarios");
+          await Datos.guardarPlan(id, { preferencias: pedido.preferencias, materias });
+          Estado.usuario = await Datos.yo();
+          toast("Guardamos tu plan");
+          location.hash = `#/plan/${id}`;
+        }));
       };
       const calcular = async (e) => {
         e?.preventDefault();
@@ -269,6 +287,59 @@ const rutas = {
       form.addEventListener("submit", calcular);
       calcular();     // primer resultado con las preferencias guardadas
     } };
+  },
+
+  async plan(id) {
+    id = await carreraConPlan(id);
+    await cola;
+    const carreras = await carrerasDelSelector(id), elegir = (e) => (location.hash = `#/plan/${e.target.value}`);
+    if (!Estado.usuario.planes?.[id])
+      return { html: Vistas.sinPlan(carreras, id), seccion: "plan", montar: () => $("#sel-carrera").addEventListener("change", elegir) };
+    const [res, det, of] = await Promise.all([Datos.plan(id), detalle(id), cacheado(`of-${id}`, () => Datos.oferta(id))]);
+    const comisiones = new Map([...of.materias, ...of.solo_primer_semestre].map((m) => [m.id, m.comisiones]));
+    const { preferencias } = Estado.usuario.planes[id];
+
+    const montar = (actual, deshacer, materiasAntes) => {
+      $("#sel-carrera").addEventListener("change", elegir);
+      $$("[data-ir]").forEach((b) => b.addEventListener("click", () => $(`#sem-${b.dataset.ir}`).scrollIntoView({ behavior: "smooth", block: "start" })));
+      $("#btn-excel").addEventListener("click", conBoton(async () => descargar(await Datos.excelDelPlan(id), `mi-plan-${id}.xlsx`)));
+      $("#btn-borrar-plan").addEventListener("click", conBoton(async () => {
+        if (!confirm("¿Borrar tu plan de esta carrera? Las materias cursadas no se tocan.")) return;
+        await Datos.borrarPlan(id);
+        Estado.usuario = await Datos.yo();
+        navegar();
+      }));
+      const guardarPlan = async (materias, antes) => {
+        const nuevo = await Datos.guardarPlan(id, { preferencias, materias }), y = scrollY;
+        if (!$("#dlg-cambiar")) return;       // mientras guardaba, se fue a otra pantalla
+        $("#contenido").classList.remove("entra");       // es la misma pantalla: no repite la animación
+        $("#contenido").innerHTML = Vistas.plan(carreras, id, nuevo, { deshacer: Boolean(antes) });
+        montar(nuevo, Boolean(antes), antes);
+        window.scrollTo(0, nuevo.avisos.length ? 0 : y);
+        toast(antes ? "Cambio guardado" : "Plan guardado");
+      };
+      $("#btn-aceptar")?.addEventListener("click", conBoton(() => guardarPlan(actual.materias)));
+      $("#btn-deshacer")?.addEventListener("click", conBoton(() => guardarPlan(materiasAntes)));
+
+      const dlg = $("#dlg-cambiar"), semestres = [];
+      const ultimo = actual.planes[0].semestres.at(-1) || actual.inicio;
+      for (let s = actual.inicio; s.anio <= ultimo.anio + 2; s = semestreSiguiente(s)) semestres.push(s);
+      $$("[data-cambiar]").forEach((b) => b.addEventListener("click", () => {
+        const materia = det.plan_estudios.find((m) => m.id === b.dataset.cambiar), suya = actual.materias.find((m) => m.id === materia.id);
+        dlg.innerHTML = Vistas.cambiarMateria(materia, suya, semestres.filter((s) => s.semestre === 1 || materia.regimen !== "Anual"), comisiones.get(materia.id) || []);
+        const f = $("form", dlg);
+        // en otro semestre puede no entrar la misma comisión: por defecto, que busque la mejor
+        f.cuando.addEventListener("change", () => { if (f.comision) f.comision.value = ""; });
+        f.addEventListener("submit", (e) => {
+          if (e.submitter?.value !== "guardar") return;
+          const [anio, semestre] = f.cuando.value.split("-").map(Number);
+          const cambio = { id: materia.id, anio, semestre, comision: f.comision?.value || null };
+          guardarPlan([cambio, ...actual.materias.filter((m) => m.id !== materia.id)], actual.materias).catch((err) => toast(err.message));
+        });
+        dlg.showModal();
+      }));
+    };
+    return { html: Vistas.plan(carreras, id, res, { sinGuardar: true }), seccion: "plan", montar: () => montar(res) };
   },
 
   async oferta(id) {

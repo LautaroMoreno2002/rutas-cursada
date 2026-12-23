@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from api import config, correo, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
-from api.planificador import Preferencias, avance, planificar
+from api.planificador import Fija, Preferencias, avance, planificar, seguir
 from api.usuarios import Clave, MateriaUsuario, ResenaNueva, UsuarioCambios, UsuarioNuevo
 
 app = FastAPI(
@@ -34,6 +34,7 @@ app = FastAPI(
         {"name": "Cuenta", "description": "Registro, ingreso y datos del estudiante (requieren el token de la sesión)"},
         {"name": "Reseñas", "description": "Opiniones de aulas y comisiones"},
         {"name": "Planificación", "description": "Caminos por semestre y exportación a Excel"},
+        {"name": "Mi plan", "description": "El camino elegido en cada carrera, con los cambios hechos a mano"},
         {"name": "Scraping", "description": "Actualizar los datos ejecutando los scripts"},
     ],
 )
@@ -523,6 +524,56 @@ def planificar_excel(carrera_id: str, pedido: PedidoPlan,
     indices = [camino - 1] if camino and camino <= len(res["planes"]) else None
     return Response(exportar(res, indices), media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="rutas-{carrera_id}.xlsx"'})
+
+
+# ------------------------------------------------------------------ #
+# Mi plan: el camino elegido en cada carrera
+# ------------------------------------------------------------------ #
+class PlanElegido(BaseModel):
+    preferencias: Preferencias = Field(default_factory=Preferencias)
+    materias: list[Fija] = Field(min_length=1, max_length=200,
+                                 description="Dónde va cada materia. Si dos se superponen, queda la primera de la lista")
+
+
+def _seguir(u: dict, c: datos.Carrera, p: PlanElegido) -> dict:
+    return seguir(c, usuarios.cursadas(u) & set(c.materias), p.preferencias, p.materias)
+
+
+def _plan_guardado(carrera_id: str, u: dict) -> dict:
+    c = _carrera(carrera_id)
+    guardado = (u.get("planes") or {}).get(carrera_id)
+    if not guardado:
+        raise HTTPException(404, f"Todavía no elegiste un camino para {c.nombre}")
+    return {**_seguir(u, c, PlanElegido(**guardado)), "guardado_en": guardado["guardado_en"]}
+
+
+@app.get("/yo/planes/{carrera_id}", tags=["Mi plan"], summary="Mi plan, al día con lo que ya cursé y la última oferta")
+def ver_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    return _plan_guardado(carrera_id, u)
+
+
+@app.put("/yo/planes/{carrera_id}", tags=["Mi plan"],
+         summary="Guardar el camino elegido o un cambio (mover una materia, otra comisión)")
+def guardar_plan(carrera_id: str, p: PlanElegido, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(carrera_id)
+    _resolver_ids(c, [f.id for f in p.materias])
+    res = _seguir(u, c, p)
+    guardado = {"preferencias": p.preferencias.model_dump(), "materias": res["materias"], "guardado_en": usuarios.ahora()}
+    usuarios.modificar(u["id"], lambda x: x.setdefault("planes", {}).__setitem__(carrera_id, guardado))
+    return {**res, "guardado_en": guardado["guardado_en"]}
+
+
+@app.delete("/yo/planes/{carrera_id}", tags=["Mi plan"], status_code=204, summary="Borrar mi plan de esa carrera")
+def borrar_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    usuarios.modificar(u["id"], lambda x: x.get("planes", {}).pop(carrera_id, None))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/yo/planes/{carrera_id}/excel", tags=["Mi plan"], summary="Mi plan en Excel",
+         response_class=Response, responses={200: {"content": {XLSX: {}}}})
+def plan_excel(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    return Response(exportar(_plan_guardado(carrera_id, u)), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="mi-plan-{carrera_id}.xlsx"'})
 
 
 # ------------------------------------------------------------------ #

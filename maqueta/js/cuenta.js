@@ -352,7 +352,10 @@ const AYUDA = [
     Si elegís cuánto te dura una regularizada, te avisa cuándo vence cada una.`],
   ["¿Cómo agrego otra carrera?", `En <a href="#/configuracion/carreras">Configuración › Mis carreras</a>. Después la elegís en el selector de cada pantalla.`],
   ["¿Cómo armo mi plan?", `Entrá en <a href="#/planificar">Planificar</a>, ajustá horarios y cantidad de materias, y tocá "Armar caminos".
-    Podés comparar los caminos y descargarlos en Excel.`],
+    Podés comparar los caminos, descargarlos en Excel y quedarte con uno: "Elegir este camino" lo guarda en <a href="#/plan">Mi plan</a>.`],
+  ["¿Puedo cambiar el plan a mano?", `Sí. En <a href="#/plan">Mi plan</a>, tocá "cambiar" en una materia para pasarla a otro semestre o elegir la comisión.
+    Si otra queda sin su correlativa o superpuesta, la movemos y te contamos por qué. Podés deshacer el último cambio.`],
+  ["¿Qué pasa con mi plan cuando curso una materia?", `Al marcarla como cursada sale del plan. Si un semestre ya pasó y no la marcaste, te proponemos una nueva fecha.`],
   ["¿Puedo cargar mis horarios exactos?", `Sí. En "Cuándo puedo cursar" elegí "Por día y hora" y poné desde y hasta qué hora podés cada día.
     Con el + agregás otro rato el mismo día. Se guardan en <a href="#/configuracion/horarios">Configuración</a>.`],
   ["¿Puedo elegir cuándo recibirme?", `Sí, con "Quiero terminar, como mucho, en". Si no se llega, te explicamos por qué y qué podés cambiar para lograrlo.`],
