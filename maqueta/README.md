@@ -58,6 +58,9 @@ Sin sesión solo se ven el ingreso y el registro.
 | `js/cuenta.js` | HTML de ingreso, registro, cuenta, configuración y ayuda |
 | `js/app.js` | Navegación, sesión y eventos |
 
+Los logos de `img/` son los de [ungs.edu.ar](https://www.ungs.edu.ar). Las animaciones están al final de `css/estilos.css`,
+y se apagan solas si el sistema tiene activado "reducir movimiento".
+
 ## Excel de ejemplo
 
 Están en `ejemplos-excel/`, generados con la API y los datos reales:

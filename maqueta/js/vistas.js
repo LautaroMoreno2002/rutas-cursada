@@ -15,9 +15,26 @@ const FUENTE = {
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
-  t.hidden = false;
+  t.classList.add("visible");
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), 3800);
+  toast.t = setTimeout(() => t.classList.remove("visible"), 3800);
+}
+
+const cargando = (texto) => `<div class="vacio cargando" role="status"><img src="img/ungs-simbolo.svg" alt="">${texto}</div>`;
+
+const sinAnimaciones = matchMedia("(prefers-reduced-motion: reduce)");
+/** Lleva la cifra y la barra de avance desde el valor anterior hasta el que ya está dibujado. */
+function animarAvance(panel, desde) {
+  const cifra = $(".cifra", panel), barra = $(".barra-avance > div", panel);
+  const hasta = parseFloat(barra.style.width), t0 = performance.now();
+  if (sinAnimaciones.matches || desde === hasta) return;
+  const paso = (t) => {
+    const k = Math.min(1, Math.max(0, t - t0) / 500), v = desde + (hasta - desde) * (1 - (1 - k) ** 3);
+    barra.style.width = `${v}%`;
+    cifra.textContent = k < 1 ? `${v.toFixed(1)}%` : `${hasta}%`;
+    if (k < 1 && cifra.isConnected) requestAnimationFrame(paso);
+  };
+  paso(t0);
 }
 
 function barraAvance(av) {

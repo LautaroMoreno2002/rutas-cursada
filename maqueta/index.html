@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rutas de Cursada · UNGS</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300749a'/%3E%3Cpath d='M9 22 L14 10 L18 18 L23 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="img/ungs-simbolo.svg">
   <link rel="stylesheet" href="css/estilos.css">
 </head>
 <body class="sin-sesion">
@@ -12,7 +12,7 @@
 
   <header class="barra">
     <a class="marca" href="#/">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 22 L14 10 L18 18 L23 10"/></svg>
+      <img src="img/ungs-simbolo.svg" alt="">
       <span><b>Rutas de Cursada</b><small>UNGS</small></span>
     </a>
     <button class="menu-btn" aria-label="Menú de navegación" aria-expanded="false" aria-controls="nav">☰</button>
@@ -36,12 +36,13 @@
   <main id="contenido" tabindex="-1"></main>
 
   <footer class="pie">
-    <span>Datos: <a href="https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras" target="_blank" rel="noopener">ungs.edu.ar</a>
-      · oferta <span id="pie-periodo"></span></span>
-    <span>Proyecto académico, no oficial de la UNGS</span>
+    <a href="https://www.ungs.edu.ar" target="_blank" rel="noopener"><img src="img/ungs-logo-blanco.svg" alt="Universidad Nacional de General Sarmiento"></a>
+    <p>Proyecto académico, no oficial de la UNGS.<br>
+      Datos: <a href="https://www.ungs.edu.ar/category/estudiar-en-la-ungs/carreras" target="_blank" rel="noopener">ungs.edu.ar</a>
+      · oferta <span id="pie-periodo"></span></p>
   </footer>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/datos.js"></script>
   <script src="js/vistas.js"></script>

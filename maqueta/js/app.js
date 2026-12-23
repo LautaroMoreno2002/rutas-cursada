@@ -146,10 +146,14 @@ const rutas = {
       $$(".nodo", arbol).forEach((n) => {
         const mid = n.dataset.id;
         const alternar = async () => {
-          const { scrollLeft, scrollTop } = arbol;
+          const { scrollLeft, scrollTop } = arbol, antes = new Map(g.nodos.map((x) => [x.id, x.estado]));
           alternarCursada(det, mid);
           await navegar({ arriba: false });
-          Object.assign($("#arbol") || {}, { scrollLeft, scrollTop });
+          if (!$("#arbol")) return;
+          Object.assign($("#arbol"), { scrollLeft, scrollTop });
+          animarAvance($(".panel-avance"), g.av.porcentaje_materias);
+          // se destacan las que cambiaron: la marcada, sus correlativas y las que se destrabaron
+          $$(".nodo", $("#arbol")).forEach((x) => x.classList.toggle("cambio", !x.classList.contains(antes.get(x.dataset.id))));
           $(`.nodo[data-id="${mid}"]`)?.focus({ preventScroll: true });
         };
         n.addEventListener("click", alternar);
@@ -210,7 +214,7 @@ const rutas = {
           pedido = { aprobadas: cursadas, preferencias: { ...leerPreferencias(form), inicio_anio: inicio.anio, inicio_semestre: inicio.semestre } };
         } catch (err) { return toast(err.message); }
         boton.disabled = true;
-        resultado.innerHTML = `<div class="tarjeta vacio">Armando caminos…</div>`;
+        resultado.innerHTML = `<div class="tarjeta">${cargando("Armando caminos…")}</div>`;
         try {
           mostrar(await Datos.planificar(id, pedido), pedido);
         } catch (err) {
@@ -377,7 +381,7 @@ async function navegar({ arriba = true } = {}) {
   const esta = ++vuelta, main = $("#contenido");
   const [, ruta = "", ...args] = (location.hash || "#/").split("/");
   // si tarda, se avisa: nunca queda la pantalla en blanco
-  const aviso = setTimeout(() => { if (esta === vuelta) main.innerHTML = `<div class="vacio" role="status">Cargando…</div>`; }, 200);
+  const aviso = setTimeout(() => { if (esta === vuelta) main.innerHTML = cargando("Cargando…"); }, 200);
   let vista;
   try {
     if (!Estado.usuario && Datos.haySesion()) {
@@ -396,6 +400,8 @@ async function navegar({ arriba = true } = {}) {
   clearTimeout(aviso);
   if (esta !== vuelta) return;      // mientras cargaba, se fue a otra pantalla
   main.innerHTML = vista.html;
+  main.classList.remove("entra");
+  if (arriba) { void main.offsetWidth; main.classList.add("entra"); }     // reinicia la animación de entrada
   pintarUsuario();
   $$("[data-ruta]").forEach((a) => {
     const actual = a.dataset.ruta === vista.seccion;

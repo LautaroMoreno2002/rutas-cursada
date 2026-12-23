@@ -44,6 +44,7 @@ function camposPreferencias(p = {}, periodo = null) {
   for (let s = periodo; s && fechas.length < 24; s = semestreSiguiente(s)) fechas.push(s);
   const opcion = (v, t, elegida) => `<option value="${v}" ${elegida ? "selected" : ""}>${t}</option>`;
   return `
+    <div>
     ${periodo ? `<label class="campo"><span>Quiero terminar, como mucho, en</span><select name="meta">${opcion("", "Lo antes posible")}
       ${fechas.map((f) => opcion(`${f.anio}-${f.semestre}`, `${f.semestre}° semestre ${f.anio}`,
         f.anio === p.terminar_anio && f.semestre === (p.terminar_semestre || 2))).join("")}</select></label>` : ""}
@@ -53,6 +54,7 @@ function camposPreferencias(p = {}, periodo = null) {
         <input type="number" name="horas" min="1" max="60" step="1" placeholder="Sin máximo" value="${p.max_horas_semanales ?? ""}"></label>
       <label class="campo"><span>Prioridad</span><select name="prioridad">${PRIORIDADES.map(([k, t]) =>
         opcion(k, t, k === (p.prioridad || "anuales"))).join("")}</select></label>` : ""}
+    </div><div>
     <fieldset class="campo"><legend>Cuándo puedo cursar</legend><div class="segmentado">
       <label><input type="radio" name="modo" value="turnos" ${exacto ? "" : "checked"}> Por turno</label>
       <label><input type="radio" name="modo" value="horarios" ${exacto ? "checked" : ""}> Por día y hora</label></div></fieldset>
@@ -63,7 +65,7 @@ function camposPreferencias(p = {}, periodo = null) {
       `<label><input type="checkbox" name="turno" value="${k}" ${turnos.includes(k) ? "checked" : ""}> ${t}</label>`).join("")}</div></fieldset>
     <fieldset class="campo"><legend>Días</legend><div class="segmentado">${DIAS_CORTOS.map((d, i) =>
       `<label><input type="checkbox" name="dia" value="${i + 1}" ${dias.includes(i + 1) ? "checked" : ""}> ${d}</label>`).join("")}</div></fieldset>
-    </div>`;
+    </div></div>`;
 }
 const marcados = (form, n) => $$(`[name=${n}]:checked`, form).map((c) => c.value);
 function montarPreferencias(form) {
@@ -128,7 +130,7 @@ const errorForm = `<p class="error-form" role="alert"></p>`;
 /* ============================================================ ingreso y registro */
 Vistas.ingresar = () => `
   <div class="acceso">
-    <div class="acceso-texto"><h1>Armá tu camino hasta el título</h1>
+    <div class="acceso-texto"><img src="img/ungs-logo-blanco.svg" alt="Universidad Nacional de General Sarmiento"><h1>Armá tu camino hasta el título</h1>
       <p class="lead">Marcá lo que ya cursaste y te proponemos qué cursar cada semestre en la UNGS,
         según tus horarios y sin superposiciones.</p></div>
     <form class="tarjeta pad" id="form-ingresar">
@@ -244,20 +246,20 @@ Vistas.configMaterias = (carreras, det, cursadas) => {
 };
 
 Vistas.configCarreras = (mias, otras) => `
-  <div class="tarjeta pad angosta"><h2>Mis carreras</h2>
+  <div class="dos-columnas"><div class="tarjeta pad"><h2>Mis carreras</h2>
     <ul class="lista-carreras">${mias.map((c) => `<li><a href="#/carrera/${esc(c.id)}">${esc(c.nombre)}</a>
       ${mias.length > 1 ? `<button type="button" class="btn chico" data-quitar="${esc(c.id)}" aria-label="Quitar ${esc(c.nombre)}">Quitar</button>` : ""}</li>`).join("")}</ul>
-    ${otras.length ? `<form id="form-carrera" class="agregar">
-      <label class="campo"><span>Agregar otra carrera</span><select name="carrera" required><option value="">Elegí una…</option>
+    <p class="tenue">Las materias que comparten el mismo nombre en dos carreras se informan una sola vez.</p></div>
+    ${otras.length ? `<form id="form-carrera" class="tarjeta pad"><h2>Agregar otra carrera</h2>
+      <label class="campo"><span>Carrera</span><select name="carrera" required><option value="">Elegí una…</option>
         ${otras.map((c) => `<option value="${esc(c.id)}">${esc(c.nombre)}</option>`).join("")}</select></label>
-      <button type="submit" class="btn primario">Agregar</button>${errorForm}</form>` : ""}
-    <p class="tenue">Las materias que comparten el mismo nombre en dos carreras se informan una sola vez.</p>
+      ${errorForm}<button type="submit" class="btn primario">Agregar</button></form>` : ""}
   </div>`;
 
 Vistas.configHorarios = (u, periodo) => `
-  <form class="tarjeta pad angosta" id="form-horarios"><h2>Mis horarios y preferencias</h2>
+  <form class="tarjeta pad" id="form-horarios"><h2>Mis horarios y preferencias</h2>
     <p class="suave parrafo">Planificar arranca con estos valores.</p>
-    ${camposPreferencias(u.preferencias, periodo)}
+    <div class="dos-columnas">${camposPreferencias(u.preferencias, periodo)}</div>
     ${errorForm}<button type="submit" class="btn primario">Guardar</button></form>`;
 
 /* ============================================================ ayuda */
@@ -279,8 +281,8 @@ const AYUDA = [
   ["¿Por qué hay materias sin ubicar?", `Porque ninguna comisión entra en tus turnos y días. Probá sumar un turno, un día o los sábados.`],
   ["Me olvidé la contraseña", `Todavía no se puede recuperar por email. Si tenés la sesión abierta podés cambiarla en <a href="#/cuenta">Mi cuenta</a>, con la contraseña actual.`],
 ];
-Vistas.ayuda = () => `
-  <div class="cabecera"><div><h1>Ayuda</h1></div></div>
-  <div class="ayuda">${AYUDA.map(([p, r]) => `<details class="tarjeta"><summary>${p}</summary><p>${r}</p></details>`).join("")}</div>
+Vistas.ayuda = () => `<div class="columna">
+  <div class="cabecera"><div><h1>Ayuda</h1><p class="suave">Las dudas más comunes para armar tu cursada.</p></div></div>
+  <div class="ayuda">${AYUDA.map(([p, r]) => `<details class="tarjeta" name="ayuda"><summary>${p}</summary><p>${r}</p></details>`).join("")}</div>
   <p class="tenue" style="margin-top:16px">Proyecto académico, no oficial. Para inscribirte, confirmá siempre los horarios en
-    <a href="https://www.ungs.edu.ar" target="_blank" rel="noopener">ungs.edu.ar</a>.</p>`;
+    <a href="https://www.ungs.edu.ar" target="_blank" rel="noopener">ungs.edu.ar</a>.</p></div>`;
