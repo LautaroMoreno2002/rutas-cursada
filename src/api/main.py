@@ -11,15 +11,16 @@ import base64
 import binascii
 import re
 import secrets
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api import config, datos, scraping, sesion, usuarios
+from api import config, correo, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
-from api.planificador import Preferencias, avance, planificar
+from api.planificador import Fija, Preferencias, avance, planificar, seguir
 from api.usuarios import Clave, MateriaUsuario, ResenaNueva, UsuarioCambios, UsuarioNuevo
 
 app = FastAPI(
@@ -33,6 +34,7 @@ app = FastAPI(
         {"name": "Cuenta", "description": "Registro, ingreso y datos del estudiante (requieren el token de la sesión)"},
         {"name": "Reseñas", "description": "Opiniones de aulas y comisiones"},
         {"name": "Planificación", "description": "Caminos por semestre y exportación a Excel"},
+        {"name": "Mi plan", "description": "El camino elegido en cada carrera, con los cambios hechos a mano"},
         {"name": "Scraping", "description": "Actualizar los datos ejecutando los scripts"},
     ],
 )
@@ -292,6 +294,45 @@ def ingresar(i: Ingreso):
     return _con_token(u)
 
 
+class PedidoCodigo(BaseModel):
+    email: str = Field(max_length=254)
+
+
+def _mandar_codigo(email: str) -> None:
+    u = usuarios.por_email(email)
+    codigo = sesion.nuevo_codigo(u["id"]) if u else None
+    if codigo:
+        correo.enviar(u["email"], "Código para cambiar tu contraseña", (
+            f"Hola, {u['nombre']}:\n\nTu código para elegir una contraseña nueva en Rutas de Cursada es\n\n"
+            f"    {codigo[:4]}-{codigo[4:]}\n\nVence en {sesion.MINUTOS_CODIGO} minutos. "
+            "Si no lo pediste, ignorá este mensaje: tu contraseña no cambió."))
+
+
+@app.post("/auth/olvide", tags=["Cuenta"], status_code=202, summary="Pedir por email un código para recuperar la contraseña")
+def olvide_clave(p: PedidoCodigo, tareas: BackgroundTasks):
+    # se busca y se envía después de responder: la respuesta no revela si el email tiene cuenta
+    tareas.add_task(_mandar_codigo, p.email.strip())
+    return {"por_email": correo.configurado()}
+
+
+class ClaveNueva(PedidoCodigo):
+    codigo: str = Field(max_length=20)
+    nueva: Clave
+
+
+@app.post("/auth/restablecer", tags=["Cuenta"], summary="Elegir otra contraseña con el código recibido (cierra las sesiones)")
+def restablecer_clave(c: ClaveNueva):
+    u = usuarios.por_email(c.email.strip())
+    if not u or not sesion.codigo_valido(u, c.codigo):
+        raise HTTPException(422, "El código no es correcto o ya venció. Podés pedir otro")
+    return _con_token(_cambiar_clave(u, c.nueva))
+
+
+def _cambiar_clave(u: dict, nueva: str) -> dict:
+    cifrada = sesion.cifrar(nueva)
+    return usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={}, recuperar=None))
+
+
 @app.post("/auth/salir", tags=["Cuenta"], status_code=204, summary="Cerrar la sesión", dependencies=[Depends(sesion.cerrar)])
 def salir():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -306,7 +347,7 @@ def ver_cuenta(u: dict = Depends(sesion.usuario_actual)):
     return usuarios.publico(u)
 
 
-@app.patch("/yo", tags=["Cuenta"], summary="Modificar nombre, email o carreras")
+@app.patch("/yo", tags=["Cuenta"], summary="Modificar nombre, email, carreras o cuánto dura una regularizada")
 def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_actual)):
     valores = cambios.model_dump(exclude_none=True)
     if "carreras" in valores:
@@ -318,7 +359,7 @@ def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_act
         otro = usuarios.por_email(valores["email"])
         if otro and otro["id"] != u["id"]:
             raise HTTPException(409, "Ya hay una cuenta con ese email")
-        return _modificar(u, lambda x: x.update(valores))
+        return _modificar(u, lambda x: x.update(valores, recuperar=None))     # el código fue a la casilla anterior
 
 
 @app.delete("/yo", tags=["Cuenta"], status_code=204, summary="Borrar mi cuenta")
@@ -336,8 +377,7 @@ class CambioClave(BaseModel):
 def cambiar_clave(c: CambioClave, u: dict = Depends(sesion.usuario_actual)):
     if not sesion.coincide(c.actual, u["clave"]):
         raise HTTPException(422, "La contraseña actual no es correcta")
-    cifrada = sesion.cifrar(c.nueva)
-    return _con_token(usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={})))
+    return _con_token(_cambiar_clave(u, c.nueva))
 
 
 class Foto(BaseModel):
@@ -365,6 +405,7 @@ def guardar_preferencias(prefs: Preferencias, u: dict = Depends(sesion.usuario_a
 class Cursadas(BaseModel):
     carrera_id: str
     materias: list[str] = Field(description="Todas las cursadas de esa carrera (ids o nombres). Reemplaza la lista anterior")
+    estado: Literal["regular", "aprobada"] = Field("regular", description="Cómo quedan las que se agregan")
 
 
 @app.put("/yo/cursadas", tags=["Cuenta"], summary="Informar las materias cursadas (regularizadas o aprobadas) de una carrera")
@@ -379,7 +420,23 @@ def guardar_cursadas(lote: Cursadas, u: dict = Depends(sesion.usuario_actual)):
                 if mats.get(mid, {}).get("estado") in ("aprobada", "regular"):
                     del mats[mid]
             elif mats.get(mid, {}).get("estado") not in ("aprobada", "regular"):
-                mats[mid] = MateriaUsuario(estado="regular").model_dump()
+                mats[mid] = MateriaUsuario(estado=lote.estado).model_dump()
+
+    return _modificar(u, aplicar)
+
+
+class Aprobar(BaseModel):
+    carrera_id: str
+
+
+@app.put("/yo/aprobadas", tags=["Cuenta"], summary="Pasar a aprobadas todas las regularizadas de una carrera")
+def aprobar_regularizadas(a: Aprobar, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(a.carrera_id)
+
+    def aplicar(x):
+        for mid, m in x.get("materias", {}).items():
+            if mid in c.materias and m.get("estado") == "regular":
+                m["estado"] = "aprobada"
 
     return _modificar(u, aplicar)
 
@@ -401,10 +458,10 @@ def quitar_materia(materia_id: str, u: dict = Depends(sesion.usuario_actual)):
     return _modificar(u, lambda x: x["materias"].pop(materia_id, None))
 
 
-@app.get("/yo/avance", tags=["Cuenta"], summary="Avance en cada una de mis carreras")
+@app.get("/yo/avance", tags=["Cuenta"], summary="Avance, promedio y finales pendientes en cada una de mis carreras")
 def avance_cuenta(u: dict = Depends(sesion.usuario_actual)):
     hechas = usuarios.cursadas(u)
-    return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas)}
+    return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas), **usuarios.notas(u, c.materias)}
             for c in (datos.carreras().get(cid) for cid in u["carreras"]) if c]
 
 
@@ -467,6 +524,56 @@ def planificar_excel(carrera_id: str, pedido: PedidoPlan,
     indices = [camino - 1] if camino and camino <= len(res["planes"]) else None
     return Response(exportar(res, indices), media_type=XLSX,
                     headers={"Content-Disposition": f'attachment; filename="rutas-{carrera_id}.xlsx"'})
+
+
+# ------------------------------------------------------------------ #
+# Mi plan: el camino elegido en cada carrera
+# ------------------------------------------------------------------ #
+class PlanElegido(BaseModel):
+    preferencias: Preferencias = Field(default_factory=Preferencias)
+    materias: list[Fija] = Field(min_length=1, max_length=200,
+                                 description="Dónde va cada materia. Si dos se superponen, queda la primera de la lista")
+
+
+def _seguir(u: dict, c: datos.Carrera, p: PlanElegido) -> dict:
+    return seguir(c, usuarios.cursadas(u) & set(c.materias), p.preferencias, p.materias)
+
+
+def _plan_guardado(carrera_id: str, u: dict) -> dict:
+    c = _carrera(carrera_id)
+    guardado = (u.get("planes") or {}).get(carrera_id)
+    if not guardado:
+        raise HTTPException(404, f"Todavía no elegiste un camino para {c.nombre}")
+    return {**_seguir(u, c, PlanElegido(**guardado)), "guardado_en": guardado["guardado_en"]}
+
+
+@app.get("/yo/planes/{carrera_id}", tags=["Mi plan"], summary="Mi plan, al día con lo que ya cursé y la última oferta")
+def ver_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    return _plan_guardado(carrera_id, u)
+
+
+@app.put("/yo/planes/{carrera_id}", tags=["Mi plan"],
+         summary="Guardar el camino elegido o un cambio (mover una materia, otra comisión)")
+def guardar_plan(carrera_id: str, p: PlanElegido, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(carrera_id)
+    _resolver_ids(c, [f.id for f in p.materias])
+    res = _seguir(u, c, p)
+    guardado = {"preferencias": p.preferencias.model_dump(), "materias": res["materias"], "guardado_en": usuarios.ahora()}
+    usuarios.modificar(u["id"], lambda x: x.setdefault("planes", {}).__setitem__(carrera_id, guardado))
+    return {**res, "guardado_en": guardado["guardado_en"]}
+
+
+@app.delete("/yo/planes/{carrera_id}", tags=["Mi plan"], status_code=204, summary="Borrar mi plan de esa carrera")
+def borrar_plan(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    usuarios.modificar(u["id"], lambda x: x.get("planes", {}).pop(carrera_id, None))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/yo/planes/{carrera_id}/excel", tags=["Mi plan"], summary="Mi plan en Excel",
+         response_class=Response, responses={200: {"content": {XLSX: {}}}})
+def plan_excel(carrera_id: str, u: dict = Depends(sesion.usuario_actual)):
+    return Response(exportar(_plan_guardado(carrera_id, u)), media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="mi-plan-{carrera_id}.xlsx"'})
 
 
 # ------------------------------------------------------------------ #

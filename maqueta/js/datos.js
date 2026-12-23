@@ -40,6 +40,7 @@ const Datos = (() => {
   }[d.loc?.[1]] || `${d.msg}.`);
   const json = async (...args) => (await pedir(...args)).json();
   const de = (id) => `/carreras/${encodeURIComponent(id)}`;
+  const plan = (id) => `/yo/planes/${encodeURIComponent(id)}`;
   const entrar = async (ruta, cuerpo, metodo) => {
     const r = await json(ruta, cuerpo, metodo);
     guardarToken(r.token);
@@ -59,14 +60,23 @@ const Datos = (() => {
     olvidarSesion: () => guardarToken(null),
     registrar: (datos) => entrar("/auth/registro", datos),
     ingresar: (email, clave) => entrar("/auth/login", { email, clave }),
+    pedirCodigo: (email) => json("/auth/olvide", { email }),
+    restablecer: (email, codigo, nueva) => entrar("/auth/restablecer", { email, codigo, nueva }),
     salir: () => pedir("/auth/salir", undefined, "POST").catch(() => {}).finally(() => guardarToken(null)),
     yo: () => json("/yo"),
     cambiarCuenta: (cambios) => json("/yo", cambios, "PATCH"),
     cambiarClave: (actual, nueva) => entrar("/yo/clave", { actual, nueva }, "PUT"),
     cambiarFoto: (foto) => json("/yo/foto", { foto }, "PUT"),
     guardarPreferencias: (p) => json("/yo/preferencias", p, "PUT"),
-    guardarCursadas: (carrera_id, materias) => json("/yo/cursadas", { carrera_id, materias }, "PUT"),
+    guardarCursadas: (carrera_id, materias, estado) => json("/yo/cursadas", { carrera_id, materias, estado }, "PUT"),
+    guardarMateria: (id, m) => json(`/yo/materias/${encodeURIComponent(id)}`, m, "PUT"),
+    aprobarRegularizadas: (carrera_id) => json("/yo/aprobadas", { carrera_id }, "PUT"),
     avance: () => json("/yo/avance"),
+    // ---- mi plan: { preferencias, materias: [{ id, anio, semestre, comision }] }
+    plan: (id) => json(plan(id)),
+    guardarPlan: (id, p) => json(plan(id), p, "PUT"),
+    borrarPlan: (id) => pedir(plan(id), undefined, "DELETE"),
+    excelDelPlan: async (id) => (await pedir(`${plan(id)}/excel`)).blob(),
     // ---- carreras y oferta
     periodo: () => json("/oferta/periodo"),
     carreras: async () => (await json("/carreras")).map((c) => ({

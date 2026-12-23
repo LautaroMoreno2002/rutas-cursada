@@ -125,3 +125,60 @@ def test_borrar_cuenta(cliente, cuenta):
     assert cliente.delete("/yo", headers=h).status_code == 204
     assert cliente.get("/yo", headers=h).status_code == 401
     assert cliente.post("/auth/registro", json=datos).status_code == 201    # el email queda libre
+
+
+def test_recuperar_la_clave(cliente, cuenta, datos_dir, monkeypatch):
+    from api import correo, sesion
+    h, datos = cuenta
+    enviados = []
+    monkeypatch.setattr(correo, "enviar", lambda destino, asunto, texto: enviados.append((destino, texto)))
+
+    def restablecer(codigo, nueva="clave-nueva"):
+        return cliente.post("/auth/restablecer", json={"email": datos["email"], "codigo": codigo, "nueva": nueva})
+
+    assert restablecer("ABCD-2345").status_code == 422                                    # nadie lo pidió
+    existe = cliente.post("/auth/olvide", json={"email": datos["email"].upper()})
+    nadie = cliente.post("/auth/olvide", json={"email": "nadie@example.com"})
+    assert existe.status_code == nadie.status_code == 202 and existe.json() == nadie.json()
+    cliente.post("/auth/olvide", json={"email": datos["email"]})
+    assert [d for d, _ in enviados] == [datos["email"]]                                   # uno por minuto, y a nadie más
+    codigo = next(x.strip() for x in enviados[0][1].splitlines() if x.startswith("    "))
+
+    yo = cliente.get("/yo", headers=h).json()
+    archivo = datos_dir / "usuarios" / f"{yo['id']}.json"
+    assert "recuperar" not in yo and codigo.replace("-", "") not in archivo.read_text(encoding="utf-8")
+    assert restablecer("ABCD-2345").status_code == 422 and restablecer(codigo, "corta").status_code == 422
+    r = restablecer(codigo.lower().replace("-", " "))
+    assert r.status_code == 200 and "recuperar" not in r.json()["usuario"]
+    assert cliente.get("/yo", headers=h).status_code == 401                               # cierra las otras sesiones
+    assert cliente.get("/yo", headers={"Authorization": f"Bearer {r.json()['token']}"}).status_code == 200
+    assert restablecer(codigo).status_code == 422                                         # sirve una sola vez
+
+    otro = sesion.nuevo_codigo(yo["id"])
+    u = json.loads(archivo.read_text(encoding="utf-8"))
+    u["recuperar"]["vence"] = "2020-01-01T00:00:00+00:00"
+    archivo.write_text(json.dumps(u), encoding="utf-8")
+    assert restablecer(otro).status_code == 422                                           # vencido
+
+
+def test_notas_y_finales(cliente, cuenta):
+    h, _ = cuenta
+
+    def notas():
+        a = cliente.get("/yo/avance", headers=h).json()[0]
+        return a["aprobadas"], a["finales_pendientes"], a["promedio"]
+
+    assert notas() == (0, 0, None)
+    cliente.put("/yo/cursadas", headers=h, json={"carrera_id": SISTEMAS, "materias": ["programacion-i"]})
+    m = cliente.put("/yo/cursadas", headers=h, json={"carrera_id": SISTEMAS, "estado": "aprobada",
+                                                     "materias": ["programacion-i", "algebra-lineal"]}).json()["materias"]
+    assert m["programacion-i"]["estado"] == "regular" and m["algebra-lineal"]["estado"] == "aprobada"   # solo las nuevas
+    assert cliente.put("/yo/materias/algebra-lineal", headers=h, json={"estado": "aprobada", "nota": 3}).status_code == 422
+    cliente.put("/yo/materias/algebra-lineal", headers=h, json={"estado": "aprobada", "nota": 7})
+    assert notas() == (1, 1, 7)
+    m = cliente.put("/yo/aprobadas", headers=h, json={"carrera_id": SISTEMAS}).json()["materias"]
+    assert m["programacion-i"]["estado"] == "aprobada" and m["algebra-lineal"]["nota"] == 7
+    cliente.put("/yo/materias/programacion-i", headers=h, json={"estado": "aprobada", "nota": 8})
+    assert notas() == (2, 0, 7.5)
+    assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 2}).json()["anios_regularidad"] == 2
+    assert cliente.patch("/yo", headers=h, json={"anios_regularidad": 0}).json()["anios_regularidad"] == 0

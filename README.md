@@ -162,20 +162,27 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
 | POST | `/auth/registro` | Crear cuenta: `nombre`, `email`, `clave`, `carreras`, `preferencias`. Devuelve el token |
 | POST | `/auth/login` · `/auth/salir` | Ingresar (devuelve el token) · cerrar la sesión |
+| POST | `/auth/olvide` · `/auth/restablecer` | Pedir por email un código (vence en 15 minutos) · elegir otra contraseña con el código |
 | GET/PATCH/DELETE | `/yo` 🔒 | Mis datos: ver / modificar nombre, email y carreras / borrar la cuenta |
 | PUT | `/yo/clave` · `/yo/foto` · `/yo/preferencias` 🔒 | Cambiar contraseña · foto · horarios |
-| PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera |
+| PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera. `estado`: cómo quedan las nuevas (`regular` o `aprobada`) |
+| PUT | `/yo/aprobadas` 🔒 | Pasar a aprobadas todas las regularizadas de una carrera |
 | PUT/DELETE | `/yo/materias/{materia}` 🔒 | Una materia con detalle: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre` |
-| GET | `/yo/avance` 🔒 | % de avance en cada una de mis carreras |
+| GET | `/yo/avance` 🔒 | % de avance, promedio y finales pendientes en cada una de mis carreras |
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
+| GET/PUT/DELETE | `/yo/planes/{id}` 🔒 | Mi plan en esa carrera: ver / guardar un camino o un cambio / borrar |
+| GET | `/yo/planes/{id}/excel` 🔒 | Mi plan en `.xlsx` |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
 | POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
 | GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
 
 🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
 sal propia; del token solo se guarda el hash.
+
+Para que los códigos lleguen por email hay que completar los `SMTP_*` del `.env` (ver `.env.example`). Sin eso, el
+código aparece en la terminal de la API.
 
 En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
 
@@ -222,6 +229,16 @@ Solo existe la oferta del período actual: para los semestres siguientes se usa 
 `fuente_oferta: "estimada"`). Si una materia no figura en la oferta, se supone que se dicta en el otro semestre.
 Las anuales no están en la oferta del 2° semestre: su horario fijo, si se conoce, se anota en `HORARIOS_HABITUALES`
 (`src/api/datos.py`). Hoy está el Taller de Tesina de Sistemas: jueves de 18 a 22.
+
+### Mi plan
+
+`PUT /yo/planes/{id}` recibe las `preferencias` y dónde va cada materia:
+`{"id": "programacion-i", "anio": 2027, "semestre": 1, "comision": "COM-01 · Lunes 18 a 22"}`. `comision` es la `clave`
+que devuelven la oferta y los caminos; sin ella se busca la que mejor entre. Se respeta esa ubicación aunque quede fuera de
+los horarios o supere las materias por semestre. Si no se puede (correlativas, superposición, anuales), la materia se
+reubica y el motivo va en `avisos`. Cuando dos se superponen queda la que está primera en la lista.
+
+`GET` devuelve el plan al día: saca lo que ya se cursó y reubica lo que quedó en un semestre que ya pasó.
 
 El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque por semestre con la grilla de 7 a 0 hs y
 la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro
