@@ -14,10 +14,7 @@ venv/
 src/data/periodo.pdf
 src/data/periodo.xlsx
 src/data/periodo.csv
-src/data/carreras.json
 src/data/materias_del_periodo.json
-src/data/periodo_con_materias.json
-src/data/periodo_meta.json
 src/data/scraping_estado.json
 src/data/resenas.json
 src/data/usuarios/

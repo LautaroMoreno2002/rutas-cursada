@@ -94,8 +94,8 @@ Como resultado se obtendrá el archivo PDF descargado y un archivo Excel con los
 
 ## Front y Excel de ejemplo
 
-- `maqueta/`: la web, conectada a la API. Con la API levantada se abre con doble clic en `maqueta/index.html`.
-  Ver [`maqueta/README.md`](maqueta/README.md).
+- `maqueta/`: la web, conectada a la API. Con la API levantada se abre con doble clic en `maqueta/index.html`, y pide
+  crear una cuenta o ingresar. Ver [`maqueta/README.md`](maqueta/README.md).
 - `ejemplos-excel/`: caminos de cursada de ejemplo con el formato de la planilla de rutas, calculados con los planes y
   la oferta real del 2° semestre 2026.
 
@@ -115,21 +115,15 @@ estudiante en archivos JSON. No necesita base de datos.
 ### Levantarla
 
 ```bash
-pip install -r requirements.txt
-cp .env.example .env
-cd src
-uvicorn api.main:app --reload
+python -m pip install -r requirements.txt
+python -m uvicorn api.main:app --reload --app-dir src
 ```
+
+Los dos comandos se corren desde la raíz del repo. Los datos de la UNGS ya vienen en `src/data`. El `.env`
+(copia de `.env.example`) solo hace falta para volver a scrapear.
 
 * Documentación interactiva (probar cada endpoint desde el navegador): http://localhost:8000/docs
 * Qué datos hay cargados: http://localhost:8000/estado
-
-¿Todavía no corriste el scraping? Podés cargar datos de ejemplo de la Lic. en Sistemas (generados
-pasando una copia de la página real por los propios scripts):
-
-```bash
-python tests/fixtures/generar_datos_ejemplo.py      # desde la raíz; escribe en src/data
-```
 
 ### Archivos
 
@@ -138,7 +132,7 @@ python tests/fixtures/generar_datos_ejemplo.py      # desde la raíz; escribe en
 | `carreras.json` | `extractor-carreras.py` o `POST /scraping/carreras` | Carreras, plan, correlativas, itinerarios, ámbitos |
 | `periodo_con_materias.json` | `leer-periodo.py` o `POST /scraping/periodo` | Comisiones, días y horarios |
 | `periodo_meta.json` | la API | Año y semestre de la oferta cargada |
-| `usuarios/<id>.json` | la API | Un archivo por usuario: materias (estado y nota) y preferencias |
+| `usuarios/<id>.json` | la API | Un archivo por cuenta: datos, foto, carreras, materias, preferencias y la contraseña **cifrada**. No se sube al repo |
 | `resenas.json` | la API | Opiniones de aulas y comisiones |
 | `scraping_estado.json` | la API | Estado y salida del último scraping |
 
@@ -158,23 +152,27 @@ Si se vuelve a correr un script, la API toma los datos nuevos sin reiniciarse.
 | GET | `/carreras/{id}` | Detalle: plan, correlativas, itinerarios, ámbitos |
 | GET | `/carreras/{id}/materias` y `/materias/{materia_id}` | Plan; una materia con qué habilita y sus comisiones |
 | GET | `/carreras/{id}/itinerarios` · `/ambitos` | Itinerarios sugeridos · ámbitos de desempeño |
-| GET | `/carreras/{id}/correlativas?aprobadas=...&usuario_id=...` | Árbol (nodos/aristas, nivel, estado) y % de avance |
-| GET | `/carreras/{id}/oferta` | Comisiones del período para el plan y materias sin oferta |
+| GET | `/carreras/{id}/correlativas?aprobadas=...` | Árbol (nodos/aristas, nivel, estado) y % de avance |
+| GET | `/carreras/{id}/oferta` | Comisiones del período para el plan, materias sin oferta y anuales que esperan al 1° semestre |
 | GET | `/oferta?q=&dia=&aula=` | Oferta completa del período |
 | GET/PUT | `/oferta/periodo` | Año y semestre de la oferta |
 | GET | `/aulas` | Aulas de la oferta con su puntaje promedio |
-| GET/POST | `/usuarios` | Listar / crear (`nombre`, `email`, `carrera_id`) |
-| GET/PATCH/DELETE | `/usuarios/{uid}` | Ver / modificar / borrar |
-| PUT/DELETE | `/usuarios/{uid}/materias/{materia}` | Registrar materia: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre`, `comision` |
-| POST | `/usuarios/{uid}/materias/aprobadas` | Marcar varias aprobadas (y sus correlativas) |
-| GET | `/usuarios/{uid}/avance` | % de carrera, horas, promedio, materias en curso |
-| PUT | `/usuarios/{uid}/preferencias` | Guardar preferencias de planificación |
+| POST | `/auth/registro` | Crear cuenta: `nombre`, `email`, `clave`, `carreras`, `preferencias`. Devuelve el token |
+| POST | `/auth/login` · `/auth/salir` | Ingresar (devuelve el token) · cerrar la sesión |
+| GET/PATCH/DELETE | `/yo` 🔒 | Mis datos: ver / modificar nombre, email y carreras / borrar la cuenta |
+| PUT | `/yo/clave` · `/yo/foto` · `/yo/preferencias` 🔒 | Cambiar contraseña · foto · horarios |
+| PUT | `/yo/cursadas` 🔒 | Informar todas las materias cursadas de una carrera |
+| PUT/DELETE | `/yo/materias/{materia}` 🔒 | Una materia con detalle: `estado` (aprobada, regular, cursando, libre), `nota`, `anio`, `semestre` |
+| GET | `/yo/avance` 🔒 | % de avance en cada una de mis carreras |
 | GET/POST/DELETE | `/resenas` | Opiniones de aulas o comisiones (puntaje 1 a 5) |
 | POST | `/carreras/{id}/planificar` | Caminos por semestre |
 | POST | `/carreras/{id}/planificar/excel?camino=1` | Los caminos en `.xlsx` |
 | POST | `/scraping/carreras` | Corre `extractor-carreras.py` (`filtro` opcional, ej. `"sistemas"`). Requiere `X-Admin-Token` |
 | POST | `/scraping/periodo` | Corre `extractor-periodo.py` + `leer-periodo.py` (`url_pdf` y `forzar` opcionales). Requiere `X-Admin-Token` |
 | GET | `/scraping/estado` | En curso / ok / error, con la salida de los scripts |
+
+🔒 = necesita el header `Authorization: Bearer <token>`. La sesión dura 30 días. Las contraseñas se guardan con scrypt y
+sal propia; del token solo se guarda el hash.
 
 En cualquier lugar que pide materias se pueden usar ids o nombres (`"Programación III"`).
 
@@ -195,16 +193,18 @@ POST /carreras/licenciatura-en-sistemas/planificar
 }
 ```
 
-O con un usuario guardado: `{"usuario_id": "..."}` (usa sus aprobadas y preferencias).
+`aprobadas` son las materias cursadas: regularizadas o aprobadas.
 
-Reglas: correlativas aprobadas al inicio del semestre (y las 14 materias del Laboratorio Interdisciplinario),
-anuales en dos semestres seguidos con la misma comisión, sin superposición horaria, dentro de los turnos y días
+Reglas: correlativas cursadas al inicio del semestre (y las 14 materias del Laboratorio Interdisciplinario),
+anuales en dos semestres seguidos con la misma comisión y **empezando siempre en un 1° semestre**, sin superposición horaria, dentro de los turnos y días
 elegidos (si `trabaja` y no hay turnos, solo noche; los sábados se aceptan en cualquier horario salvo que
 `sabado_cualquier_turno` sea `false`). Devuelve hasta 3 caminos (camino crítico, itinerario oficial, carga
 liviana y variantes de comisiones).
 
 Solo existe la oferta del período actual: para los semestres siguientes se usa como **estimación** (se marca con
 `fuente_oferta: "estimada"`). Si una materia no figura en la oferta, se supone que se dicta en el otro semestre.
+Las anuales no están en la oferta del 2° semestre: su horario fijo, si se conoce, se anota en `HORARIOS_HABITUALES`
+(`src/api/datos.py`). Hoy está el Taller de Tesina de Sistemas: jueves de 18 a 22.
 
 El Excel tiene el formato de `RUTAS_SEMESTRE_2_O_MAS_MATERIAS.xlsx`: un bloque por semestre con la grilla de 7 a 0 hs y
 la tabla *Cursar / Disp / Materias / Dias / Horarios / HS / Correlativas* (`SI` = este semestre, `SI2`, `SI3`… = dentro

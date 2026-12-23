@@ -7,7 +7,7 @@ y las preferencias, arma caminos semestre a semestre hasta terminar.
 Reglas:
   * Se cursa una materia si sus correlativas están aprobadas al empezar el
     semestre (y, si corresponde, un mínimo de materias aprobadas).
-  * Las anuales ocupan dos semestres seguidos con la misma comisión.
+  * Las anuales se empiezan solo en un 1° semestre y ocupan dos seguidos con la misma comisión.
   * En un semestre las comisiones no se superponen y respetan turnos/días.
   * Solo hay una oferta publicada (la del período actual):
       - mismo semestre que la oferta (1° o 2°): se usan sus comisiones; si la
@@ -22,7 +22,8 @@ from itertools import count
 
 from pydantic import BaseModel, Field, field_validator
 
-from api.datos import Carrera, Comision, Materia, oferta_de_carrera, periodo_actual, texto_horarios
+from api.datos import (Carrera, Comision, Materia, horario_habitual, oferta_de_carrera, periodo_actual,
+                       texto_horarios)
 
 TURNOS = {"manana": ("07:00", "13:00"), "tarde": ("13:00", "18:00"), "noche": ("18:00", "23:59")}
 ESTRATEGIAS = {
@@ -127,7 +128,7 @@ class Semestre:
 
 
 class Planificador:
-    MAX_NODOS = 40_000
+    MAX_NODOS = 3_000      # tope de búsqueda por semestre: más alto no acorta los caminos y tarda mucho más
 
     def __init__(self, carrera: Carrera, aprobadas: set[str], prefs: Preferencias):
         self.c = carrera
@@ -149,7 +150,8 @@ class Planificador:
         if mid in vistos:
             return 1
         hijos = [self._altura(d, vistos | {mid}) for d in self.dependientes[mid]]
-        return 1 + (max(hijos) if hijos else 0)
+        propia = 2 if self.m[mid].anual else 1     # en semestres
+        return propia + (max(hijos) if hijos else 0)
 
     def _descendientes(self, mid) -> set[str]:
         res, pila = set(), [mid]
@@ -167,8 +169,11 @@ class Planificador:
         return "real" if (anio, sem) == self.periodo else "estimada"
 
     def opciones(self, m: Materia, anio: int, sem: int) -> list[tuple[Comision, bool]]:
-        if m.id in self.oferta:
-            return [(c, False) for c in self.oferta[m.id] if self.prefs.admite(c)]
+        if not m.se_inscribe(sem):
+            return []
+        conocidas = self.oferta.get(m.id) or horario_habitual(self.c, m)
+        if conocidas:
+            return [(c, False) for c in conocidas if self.prefs.admite(c)]
         if self.oferta and sem == self.periodo[1]:
             return []          # ese semestre no se dicta
         return [(SIN_HORARIO, True)] if self.prefs.permitir_sin_horario else []
@@ -276,13 +281,16 @@ class Planificador:
             pend = [m for m in self.m.values() if m.id not in aprobadas]
             for m in sorted(pend, key=lambda m: (cuando.get(m.id, 999), self.prioridad(m, "camino_critico"))):
                 k = cuando.get(m.id)
-                com = en_curso.get(m.id) or next(iter(self.oferta.get(m.id, [])), None)
+                com = en_curso.get(m.id) or next(iter(self.oferta.get(m.id) or horario_habitual(self.c, m)), None)
+                abierta = m.id in en_curso or m.se_inscribe(s.semestre)
                 dias, horas = texto_horarios(com) if com else ("", "")
                 filas.append({
                     "id": m.id, "nombre": m.nombre,
                     "cursar": "SI" if m.id in en_curso else ("-" if k is None or k < i else f"SI{k - i + 1}"),
-                    "disponible": self.habilitada(m, aprobadas), "dias": dias, "horarios": horas,
-                    "carga_semanal": m.carga_semanal, "correlativas_faltantes": self.faltantes(m, aprobadas),
+                    "disponible": abierta and self.habilitada(m, aprobadas), "dias": dias, "horarios": horas,
+                    "carga_semanal": m.carga_semanal,
+                    "correlativas_faltantes": self.faltantes(m, aprobadas)
+                    + ([] if abierta else ["Anual: se inscribe en el 1° semestre"]),
                 })
             s.pendientes = filas
             aprobadas |= {e.materia.id for e in s.elecciones if not e.materia.anual or e.continuacion}

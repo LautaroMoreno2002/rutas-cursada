@@ -29,6 +29,21 @@ def es_numero(texto):
         return False
 
 
+def texto_de(elemento, separador=" "):
+    """Texto de una celda. Los saltos de línea y párrafos se cambian por `separador`,
+    porque get_text(strip=True) pega las palabras: "Ciencias ExactasTaller Inicial"."""
+    partes, actual = [], ""
+    for nodo in elemento.descendants:
+        if isinstance(nodo, str):
+            actual += nodo
+        elif nodo.name in ("br", "p", "li", "div"):
+            partes.append(actual)
+            actual = ""
+    partes.append(actual)
+    partes = [re.sub(r"\s+", " ", p.replace("\u200b", "")).strip() for p in partes]
+    return separador.join(p for p in partes if p)
+
+
 def realizar_solicitud_con_reintentos(url):
     """Realiza una solicitud HTTP con reintentos en caso de fallo temporal."""
     for intento in range(1, MAX_RETRIES + 1):
@@ -51,7 +66,8 @@ def realizar_solicitud_con_reintentos(url):
 def extraer_correlativas(correlativas_str):
     """Devuelve la lista de correlativas, o 'No tiene correlativas'."""
     texto = re.sub(r"\s+", " ", correlativas_str or "").strip()
-    if texto.lower() in ("", "ninguna", "no tiene", "sin correlativas"):
+    if re.sub(r"[\s.\-–—*]", "", texto) == "" or re.match(
+            r"(ninguna|no tiene|no posee|no requiere|sin (correlativ|requisito))", texto, re.I):
         return "No tiene correlativas"
 
     # Numeral romano pegado a la materia siguiente: "Programación IÁlgebra"
@@ -61,22 +77,27 @@ def extraer_correlativas(correlativas_str):
     return [p.strip() for p in partes if len(p.strip()) > 3]
 
 
-def extraer_materias(filas):
-    """Convierte las filas de una tabla del plan en materias."""
+def extraer_materias(filas, sin_regimen=False):
+    """Convierte las filas de una tabla del plan en materias. Algunas tecnicaturas no tienen
+    la columna del régimen: queda vacío, y la API lo deduce de las horas."""
     materias = []
     for tr in filas:
-        celdas = [td.get_text(strip=True) for td in tr.find_all("td")]
+        tds = tr.find_all("td")
+        if sin_regimen and len(tds) == 4:
+            tds.insert(1, None)
+        celdas = [texto_de(td) if td else "" for td in tds]
         if len(celdas) < 5:
             continue
         nombre = celdas[0]
-        if nombre == "" or es_numero(nombre) or nombre == "Otros requisitos académicos":
+        es_encabezado = celdas[1].lower().startswith(("régimen", "regimen"))   # se repite en algunas tablas
+        if nombre == "" or es_numero(nombre) or es_encabezado or nombre == "Otros requisitos académicos":
             continue
         materias.append({
-            "asignatura": nombre.rstrip(" *"),
+            "asignatura": re.sub(r"(?<=[a-záéíóú])\d+$", "", nombre.rstrip(" *")),   # sin la llamada a nota al pie
             "regimen_de_cursada": celdas[1],
             "carga_horaria_semanal": celdas[2],
             "carga_horaria_total": celdas[3],
-            "correlativas": extraer_correlativas(celdas[4]),
+            "correlativas": extraer_correlativas(texto_de(tds[4], " • ")),
         })
     return materias
 
@@ -91,14 +112,17 @@ def extraer_tabla_plan_estudios(soup):
     if not tabla:
         return []
 
-    plan = extraer_materias(tabla.find_all("tr")[1:])  # se saltea el encabezado
+    filas = tabla.find_all("tr")
+    encabezado = filas[0].get_text().lower() if filas else ""
+    sin_regimen = "asignatura" in encabezado and not re.search("r[ée]gimen", encabezado)
+    plan = extraer_materias(filas[1:], sin_regimen)  # se saltea el encabezado
 
     # La tabla siguiente son los otros requisitos, salvo que ya sea la del itinerario.
     tabla2 = tabla.find_next("table")
     h1_it = soup.find("h1", string=re.compile("Itinerario", re.I))
     tabla_itinerario = h1_it.find_next("table") if h1_it else None
     if tabla2 and tabla2 is not tabla_itinerario:
-        plan += extraer_materias(tabla2.find_all("tr"))
+        plan += extraer_materias(tabla2.find_all("tr"), sin_regimen)
 
     return plan
 
@@ -141,7 +165,7 @@ def extraer_itinerario(soup):
 
             for td in tr.find_all("td"):
                 ul = td.find("ul")
-                materias = [li.get_text(strip=True) for li in ul.find_all("li")] if ul else []
+                materias = [m for li in ul.find_all("li") for m in texto_de(li, "\n").split("\n") if m] if ul else []
                 if not materias:
                     continue
 
@@ -215,18 +239,19 @@ def extraer_detalle(soup, carrera):
     # Duración, Título y Modalidad
     for campo in ETIQUETAS.values():
         carrera[campo] = "No encontrado"
-    for li in soup.find_all("li"):
-        texto = li.get_text(strip=True)
+    # casi todas las carreras los tienen en una lista; alguna, en un párrafo con varios renglones
+    renglones = [r for e in soup.find_all(["li", "p"]) for r in texto_de(e, "\n").split("\n")]
+    for texto in renglones:
         for etiqueta, campo in ETIQUETAS.items():
-            if texto.lower().startswith(etiqueta.lower()):
-                carrera[campo] = texto.replace(f"{etiqueta}:", "").strip()
+            if carrera[campo] == "No encontrado" and re.match(rf"{etiqueta}[^:]*:\s*\S", texto, re.I):
+                carrera[campo] = re.sub(rf"^{etiqueta}[^:]*:", "", texto, flags=re.I).strip()
 
     # Ámbitos de desempeño: la lista que sigue al título
     ambitos = []
-    titulo_ambitos = soup.find("h1", string=re.compile("ámbitos|ambitos", re.I))
+    titulo_ambitos = soup.find("h1", string=re.compile("[áa]mbitos? de desemp", re.I))
     ul = titulo_ambitos.find_next("ul") if titulo_ambitos else None
     if ul:
-        ambitos = [li.get_text(strip=True) for li in ul.find_all("li")]
+        ambitos = [texto_de(li) for li in ul.find_all("li") if not li.find("ul")]
     carrera["ambitos_desempeno"] = ambitos
 
     carrera["plan_estudios"] = extraer_tabla_plan_estudios(soup)

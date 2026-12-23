@@ -25,9 +25,8 @@ function barraAvance(av) {
             aria-label="Avance de la carrera"><div style="width:${av.porcentaje_materias}%"></div></div>`;
 }
 
-function selectorCarrera(carreras, actual, id = "sel-carrera") {
-  return `<label class="campo"><span>Carrera</span><select id="${id}">${carreras
-    .filter((c) => c.plan_cargado)
+function selectorCarrera(carreras, actual) {
+  return `<label class="campo"><span>Carrera</span><select id="sel-carrera">${carreras
     .map((c) => `<option value="${esc(c.id)}" ${c.id === actual ? "selected" : ""}>${esc(c.nombre)}</option>`)
     .join("")}</select></label>`;
 }
@@ -35,9 +34,11 @@ function selectorCarrera(carreras, actual, id = "sel-carrera") {
 /* ============================================================ inicio */
 const Vistas = {};
 
-Vistas.inicio = (carreras) => {
+Vistas.inicio = (carreras, usuario) => {
+  const mias = (c) => usuario.carreras.includes(c.id);
   const grupos = {};
-  carreras.forEach((c) => (grupos[c.tipo] ||= []).push(c));
+  carreras.filter(mias).forEach((c) => (grupos["Mis carreras"] ||= []).push(c));
+  carreras.filter((c) => !mias(c)).forEach((c) => (grupos[c.tipo] ||= []).push(c));
   const conPlan = carreras.filter((c) => c.plan_cargado).length;
   return `
   <section class="hero">
@@ -46,8 +47,7 @@ Vistas.inicio = (carreras) => {
       <p class="lead">Elegí tu carrera, marcá lo que ya cursaste y te proponemos qué cursar cada semestre,
         con horarios reales y sin superposiciones. Después lo descargás en Excel.</p>
       <form class="buscar" role="search" onsubmit="return false">
-        <label class="oculto" for="buscar-carrera">Buscar carrera</label>
-        <input id="buscar-carrera" type="search" placeholder="Buscar carrera… (ej. sistemas, ingeniería)" autocomplete="off">
+        <input id="buscar-carrera" type="search" aria-label="Buscar carrera" placeholder="Buscar carrera… (ej. sistemas, ingeniería)" autocomplete="off">
       </form>
       <p class="tenue" style="margin-top:8px">${carreras.length} ${carreras.length === 1 ? "carrera cargada" : "carreras cargadas"} · ${conPlan} con plan de estudios</p>
     </div>
@@ -64,7 +64,7 @@ Vistas.inicio = (carreras) => {
       <div class="grilla-carreras">
         ${lista.map((c) => `
           <a class="tarjeta carrera-card ${c.plan_cargado ? "" : "sin-plan"}" href="#/carrera/${esc(c.id)}"
-             data-nombre="${esc(c.nombre.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))}">
+             data-nombre="${esc(normalizar(c.nombre))}">
             <b>${esc(c.nombre)}</b>
             <div class="meta">
               ${c.duracion ? `<span class="chip">${esc(c.duracion)}</span>` : ""}
@@ -79,7 +79,7 @@ Vistas.inicio = (carreras) => {
 Vistas.inicio.montar = () => {
   const input = $("#buscar-carrera");
   input.addEventListener("input", () => {
-    const q = input.value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    const q = normalizar(input.value);
     let visibles = 0;
     $$("[data-grupo]").forEach((g) => {
       let n = 0;
@@ -107,19 +107,19 @@ Vistas.carreraSinPlan = (c) => `
       con su plan, correlativas e itinerario.</p>
   </div>`;
 
-Vistas.carrera = (c, pestana) => {
+Vistas.carrera = (c, pestana, esMia) => {
   const totalHs = c.carga_horaria_total;
   const conCorr = c.plan_estudios.filter((m) => m.correlativas.length).length;
-  const tabs = [["resumen", "Resumen"], ["plan", `Plan de estudios (${c.plan_estudios.length})`], ["itinerario", "Itinerario sugerido"]];
+  const tabs = [["resumen", "Resumen"], ["plan", `Plan (${c.plan_estudios.length})`], ["itinerario", "Itinerario"]];
   let cuerpo = "";
   if (pestana === "plan") {
-    cuerpo = `<div class="tabla-env"><table class="tabla">
+    cuerpo = `<div class="tabla-env"><table class="tabla apilable">
       <thead><tr><th>Asignatura</th><th>Régimen</th><th class="num">Hs/sem</th><th class="num">Hs totales</th><th>Correlativas</th></tr></thead>
       <tbody>${c.plan_estudios.map((m) => `<tr>
         <td><b>${esc(m.nombre)}</b>${m.itinerario_semestre ? `<div class="tenue">Sugerida en el semestre ${m.itinerario_semestre}</div>` : ""}</td>
-        <td>${esc(m.regimen || "")}${m.regimen === "Anual" ? ` <span class="chip alerta">2 semestres</span>` : ""}</td>
-        <td class="num">${m.carga_semanal ?? ""}</td><td class="num">${m.carga_total ?? ""}</td>
-        <td>${m.correlativas.map((r) => `<span class="chip" style="margin:2px">${esc(r.nombre)}</span>`).join("")}
+        <td data-t="Régimen">${esc(m.regimen || "")}${m.regimen === "Anual" ? ` <span class="chip alerta">empieza en el 1° semestre</span>` : ""}</td>
+        <td class="num" data-t="Hs/sem">${m.carga_semanal ?? ""}</td><td class="num" data-t="Hs totales">${m.carga_total ?? ""}</td>
+        <td data-t="Correlativas">${m.correlativas.map((r) => `<span class="chip">${esc(r.nombre)}</span>`).join("")}
             ${m.requiere_cantidad_materias ? `<span class="chip info">${m.requiere_cantidad_materias} materias cursadas</span>` : ""}
             ${!m.correlativas.length && !m.requiere_cantidad_materias ? `<span class="tenue">—</span>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>`;
@@ -150,18 +150,15 @@ Vistas.carrera = (c, pestana) => {
     <div class="miga"><a href="#/">Carreras</a> › ${esc(c.nombre)}</div>
     <div class="cabecera">
       <div><h1>${esc(c.nombre)}</h1><p class="suave">Título: ${esc(c.titulo || "—")}</p></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <a class="btn" href="#/avance/${esc(c.id)}">Marcar materias cursadas</a>
+      <div class="botones">
+        ${esMia ? `<a class="btn" href="#/avance/${esc(c.id)}">Marcar materias cursadas</a>`
+          : `<button type="button" class="btn" id="agregar-carrera">Agregar a mis carreras</button>`}
         <a class="btn primario" href="#/planificar/${esc(c.id)}">Planificar cursada</a>
       </div>
     </div>
-    <div class="pestanas" role="tablist">${tabs.map(([k, t]) =>
-      `<button role="tab" aria-selected="${k === pestana}" data-tab="${k}">${t}</button>`).join("")}</div>
+    <div class="pestanas">${tabs.map(([k, t]) =>
+      `<a href="#/carrera/${esc(c.id)}/${k}" ${k === pestana ? 'aria-current="page"' : ""}>${t}</a>`).join("")}</div>
     ${cuerpo}`;
-};
-
-Vistas.carrera.montar = (c) => {
-  $$(".pestanas [data-tab]").forEach((b) => b.addEventListener("click", () => (location.hash = `#/carrera/${c.id}/${b.dataset.tab}`)));
 };
 
 /* ============================================================ árbol de correlativas */
@@ -204,7 +201,7 @@ function svgArbol(nodos, aristas) {
   });
   nodos.forEach((n) => {
     const { x, y } = pos.get(n.id);
-    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual" : ""}${n.requiere ? ` · ${n.requiere} cursadas` : ""}`;
+    const info = `${n.carga_semanal ?? "?"} hs/sem${n.regimen === "Anual" ? " · anual (1° sem.)" : ""}${n.requiere ? ` · ${n.requiere} cursadas` : ""}`;
     p.push(`<g class="nodo ${n.estado}" data-id="${esc(n.id)}" tabindex="0" role="checkbox" aria-checked="${n.estado === "aprobada"}"
       aria-label="${esc(n.nombre)}, ${n.estado === "aprobada" ? "cursada" : n.estado}"><title>${esc(n.nombre)}</title>
       <rect x="${x}" y="${y}" width="${W}" height="${H}" rx="9"/>
@@ -215,11 +212,11 @@ function svgArbol(nodos, aristas) {
   return p.join("");
 }
 
-Vistas.avance = (carreras, id, grafo, av, disponibles) => `
+Vistas.avance = (carreras, id, { nodos, aristas, av, disponibles, enPrimerSemestre }) => `
   <div class="cabecera"><div><h1>Mi avance</h1>
     <p class="suave">Tocá las materias que ya tenés regularizadas o aprobadas (también se marcan sus correlativas).
       Para cursar la siguiente alcanza con tenerla regularizada.
-      Pasá el mouse para ver qué la habilita y qué destraba.</p></div></div>
+      ¿Preferís una lista? <a href="#/configuracion/materias/${esc(id)}">Marcalas en Configuración</a>.</p></div></div>
   <div class="avance-layout">
     <aside class="panel-avance">
       <div class="tarjeta pad">
@@ -234,14 +231,15 @@ Vistas.avance = (carreras, id, grafo, av, disponibles) => `
       </div>
       <div class="tarjeta pad">
         <h3 style="margin-bottom:8px">Podés cursar ahora <span class="tenue">${disponibles.length}</span></h3>
-        ${disponibles.length ? `<ul style="margin:0;padding-left:18px">${disponibles.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : `<p class="suave">¡Nada pendiente!</p>`}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+        ${disponibles.length ? `<ul style="margin:0;padding-left:18px">${disponibles.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : `<p class="suave">Ninguna por ahora.</p>`}
+        ${enPrimerSemestre.length ? `<p class="tenue" style="margin-top:10px">En el 1° semestre, por ser anual: ${enPrimerSemestre.map(esc).join(", ")}.</p>` : ""}
+        <div class="botones" style="margin-top:14px">
           <a class="btn primario chico" href="#/planificar/${esc(id)}">Planificar con esto</a>
           <button class="btn chico" id="btn-limpiar">Borrar todo</button>
         </div>
       </div>
     </aside>
-    <div class="tarjeta arbol-env" id="arbol">${svgArbol(grafo.nodos, grafo.aristas)}</div>
+    <div class="tarjeta arbol-env" id="arbol">${svgArbol(nodos, aristas)}</div>
   </div>`;
 
 /* ============================================================ planificar */
@@ -277,13 +275,13 @@ function vistaSemestre(s, i) {
                 : `${esc(m.comision)} · ${esc(m.dias)} ${esc(m.horarios_texto)}`}</div></div></li>`).join("")}</ul>`
           : `<p class="suave">Sin materias este semestre.</p>`}
         <details class="pendientes"><summary>Estado de las materias pendientes (como en el Excel)</summary>
-          <div class="tabla-env" style="margin-top:8px"><table class="tabla tabla-pendientes">
+          <div class="tabla-env" style="margin-top:8px"><table class="tabla tabla-pendientes apilable">
             <thead><tr><th>Cursar</th><th>Disp</th><th>Materia</th><th>Días / horario</th><th>Le falta</th></tr></thead>
             <tbody>${s.pendientes.map((p) => `<tr>
-              <td class="cursar">${esc(p.cursar)}</td>
-              <td>${p.disponible ? `<span class="chip ok">SI</span>` : `<span class="chip">NO</span>`}</td>
-              <td>${esc(p.nombre)}</td><td class="tenue">${esc(p.dias)} ${esc(p.horarios)}</td>
-              <td class="tenue">${esc(p.correlativas_faltantes.join(", "))}</td></tr>`).join("")}</tbody></table></div>
+              <td class="cursar" data-t="Cursar">${esc(p.cursar)}</td>
+              <td data-t="Disponible">${p.disponible ? `<span class="chip ok">SI</span>` : `<span class="chip">NO</span>`}</td>
+              <td class="principal">${esc(p.nombre)}</td><td class="tenue" data-t="Días / horario">${esc(p.dias)} ${esc(p.horarios)}</td>
+              <td class="tenue" data-t="Le falta">${esc(p.correlativas_faltantes.join(", "))}</td></tr>`).join("")}</tbody></table></div>
         </details>
       </div>
       ${grillaSemana(s.materias, colores)}
@@ -315,27 +313,20 @@ Vistas.camino = (res, idx) => {
     ${p.semestres.map(vistaSemestre).join("")}`;
 };
 
-Vistas.planificar = (carreras, id, inicios, cursadas) => `
+Vistas.planificar = (carreras, id, inicios, cursadas, preferencias) => `
   <div class="cabecera"><div><h1>Planificar cursada</h1>
     <p class="suave">Contanos cómo podés cursar y te mostramos caminos posibles hasta el título.</p></div></div>
   <div class="plan-layout">
-    <form class="tarjeta pad form-plan" id="form-plan" onsubmit="return false">
+    <form class="tarjeta pad form-plan" id="form-plan">
       <h3>Tus preferencias</h3>
-      ${selectorCarrera(carreras, id, "plan-carrera")}
-      <p class="tenue" style="margin:-6px 0 14px">${cursadas} materias marcadas como cursadas · <a href="#/avance/${esc(id)}">editar</a></p>
-      <div class="campo"><span>Empiezo en</span>
+      ${selectorCarrera(carreras, id)}
+      <p class="tenue" style="margin:-6px 0 14px">${cursadas} ${cursadas === 1 ? "materia cursada" : "materias cursadas"} · <a href="#/configuracion/materias/${esc(id)}">editar</a></p>
+      <fieldset class="campo"><legend>Empiezo en</legend>
         <div class="segmentado">${inicios.map((x, i) =>
-        `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></div>
-      <label class="campo"><span>Materias por semestre: <output id="out-max">3</output></span>
-        <input type="range" min="1" max="6" value="3" id="max-materias" style="accent-color:var(--ungs)"></label>
-      <label class="interruptor"><input type="checkbox" id="trabaja"> Trabajo (noche y sábados)</label>
-      <div class="campo"><span>Turnos</span><div class="segmentado">
-        <label><input type="checkbox" name="turno" value="manana" checked> Mañana</label>
-        <label><input type="checkbox" name="turno" value="tarde" checked> Tarde</label>
-        <label><input type="checkbox" name="turno" value="noche" checked> Noche</label></div></div>
-      <div class="campo"><span>Días</span><div class="segmentado">${DIAS_CORTOS.map((d, i) =>
-        `<label><input type="checkbox" name="dia" value="${i + 1}" checked> ${d}</label>`).join("")}</div></div>
-      <button class="btn primario" id="btn-planificar" style="width:100%;justify-content:center">Armar caminos</button>
+        `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
+      ${camposPreferencias(preferencias)}
+      <button type="submit" class="btn primario ancho" id="btn-planificar">Armar caminos</button>
+      <p class="tenue centrado">Lo que cambies acá vale para esta vez. <a href="#/configuracion/horarios">Cambiar mis horarios</a></p>
     </form>
     <section id="resultado" aria-live="polite"></section>
   </div>`;
@@ -346,7 +337,7 @@ Vistas.oferta = (carreras, id, of) => `
     <p class="suave">Comisiones, días y horarios de las materias del plan.
       ${of.periodo.url_pdf ? `<a href="${esc(of.periodo.url_pdf)}" target="_blank" rel="noopener">PDF oficial ↗</a>` : ""}</p></div></div>
   <div class="filtros">
-    ${selectorCarrera(carreras, id, "of-carrera")}
+    ${selectorCarrera(carreras, id)}
     <label class="campo"><span>Materia</span><input type="search" id="of-q" placeholder="Filtrar…"></label>
     <label class="campo"><span>Día</span><select id="of-dia"><option value="">Todos</option>
       ${["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"].map((d, i) => `<option value="${i + 1}">${d}</option>`).join("")}</select></label>
@@ -354,48 +345,34 @@ Vistas.oferta = (carreras, id, of) => `
       <option value="manana">Mañana</option><option value="tarde">Tarde</option><option value="noche">Noche</option></select></label>
   </div>
   ${of.sin_oferta.length ? `<div class="nota info"><span>ℹ</span><span>Sin comisiones este semestre: ${of.sin_oferta.map((m) => esc(m.nombre)).join(", ")}.</span></div>` : ""}
-  <div class="tabla-env"><table class="tabla"><thead><tr><th>Materia</th><th class="num">Comisiones</th><th>Horarios</th></tr></thead>
+  ${of.solo_primer_semestre.length ? `<div class="nota alerta"><span>ℹ</span><span>Anuales, se inscriben solo en el 1° semestre: ${of.solo_primer_semestre.map((m) =>
+    esc(m.nombre) + (m.comisiones.length ? ` (${m.comisiones[0].clases.map((c) => `${c.dia_nombre.toLowerCase()} ${c.inicio} a ${c.fin}`).join(", ")})` : "")).join(", ")}.</span></div>` : ""}
+  <div class="tabla-env"><table class="tabla apilable"><thead><tr><th>Materia</th><th class="num">Comisiones</th><th>Horarios</th></tr></thead>
     <tbody id="of-cuerpo"></tbody></table></div>`;
 
 Vistas.filasOferta = (materias, q, dia, turno) => {
   const rangos = { manana: ["07:00", "13:00"], tarde: ["13:00", "18:00"], noche: ["18:00", "23:59"] };
-  const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const okClase = (c) => (!dia || c.dia === +dia) &&
     (!turno || (c.inicio && c.inicio >= rangos[turno][0] && c.fin <= rangos[turno][1]));
   const filas = materias
-    .filter((m) => !q || norm(m.nombre).includes(norm(q)))
+    .filter((m) => !q || normalizar(m.nombre).includes(normalizar(q)))
     .map((m) => ({ ...m, comisiones: m.comisiones.filter((c) => !dia && !turno ? true : c.clases.some(okClase)) }))
     .filter((m) => m.comisiones.length);
   if (!filas.length) return `<tr><td colspan="3" class="vacio">No hay comisiones con esos filtros.</td></tr>`;
-  return filas.map((m) => `<tr><td><b>${esc(m.nombre)}</b></td><td class="num">${m.comisiones.length}</td><td>
-    ${m.comisiones.map((c) => `<div class="comision-linea"><span class="chip ungs">${esc(c.comision)}</span>
+  return filas.map((m) => `<tr><td><b>${esc(m.nombre)}</b></td><td class="num" data-t="Comisiones">${m.comisiones.length}</td><td>
+    <div class="comisiones">${m.comisiones.map((c) => `<div class="comision-linea"><span class="chip ungs">${esc(c.comision)}</span>
       ${c.clases.map((cl) => cl.dia ? `<span class="chip">${esc(cl.dia_nombre)} ${cl.inicio}–${cl.fin}</span>` : `<span class="chip alerta">${esc(cl.tipo || "Sin horario")}</span>`).join("")}
       ${c.clases.some((cl) => cl.tipo === "Bimodal") ? `<span class="chip info">Bimodal</span>` : ""}</div>`).join("")}
-  </td></tr>`).join("");
+  </div></td></tr>`).join("");
 };
 
-/* ============================================================ aulas y perfil */
+/* ============================================================ aulas */
 Vistas.aulas = (periodo, aulas) => `
   <div class="cabecera"><div><h1>Aulas</h1>
     <p class="suave">Aulas del ${periodo.semestre}° semestre ${periodo.anio} y qué se cursa en cada una.</p></div></div>
-  ${aulas.length ? `<div class="tabla-env"><table class="tabla"><thead><tr><th>Aula</th><th>Edificio</th><th>Materias</th></tr></thead>
-    <tbody>${aulas.map((a) => `<tr><td><b>${esc(a.aula)}</b></td><td>${esc(a.edificacion || "—")}</td>
-      <td>${esc(a.materias.join(", "))}</td></tr>`).join("")}</tbody></table></div>`
+  ${aulas.length ? `<div class="tabla-env"><table class="tabla apilable"><thead><tr><th>Aula</th><th>Edificio</th><th>Materias</th></tr></thead>
+    <tbody>${aulas.map((a) => `<tr><td><b>${esc(a.aula)}</b></td><td data-t="Edificio">${esc(a.edificacion || "—")}</td>
+      <td data-t="Materias">${esc(a.materias.join(", "))}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="tarjeta vacio"><p><b>La oferta cargada todavía no trae aulas.</b></p>
       <p class="suave" style="margin-top:6px">La UNGS publica primero el PDF sin aulas. Cuando se cargue la versión completa,
         aparecen acá.</p></div>`}`;
-
-Vistas.perfil = (carrera, cursadas, av) => `
-  <div class="cabecera"><div><h1>Mi perfil</h1><p class="suave">${esc(carrera.nombre)}</p></div></div>
-  <div class="datos-rapidos">
-    <div class="tarjeta dato"><b class="num">${av.porcentaje_materias}%</b><span>de la carrera</span></div>
-    <div class="tarjeta dato"><b class="num">${av.materias_aprobadas}/${av.materias_totales}</b><span>materias cursadas</span></div>
-    <div class="tarjeta dato"><b class="num">${av.horas_aprobadas}</b><span>horas cursadas</span></div>
-  </div>
-  <div class="tarjeta pad">
-    <div class="cabecera" style="margin-bottom:12px"><h2>Materias cursadas</h2>
-      <a class="btn chico" href="#/avance/${esc(carrera.id)}">Marcar materias en el árbol</a></div>
-    ${cursadas.length ? `<ul style="margin:0;padding-left:18px">${cursadas.map((m) => `<li>${esc(m.nombre)}</li>`).join("")}</ul>`
-      : `<div class="vacio">Todavía no marcaste materias.</div>`}
-    <p class="tenue" style="margin-top:10px">Tu avance se guarda en este navegador.</p>
-  </div>`;

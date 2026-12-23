@@ -43,7 +43,11 @@ class Materia:
 
     @property
     def anual(self) -> bool:
-        return (self.regimen or "").lower().startswith("anual")
+        return self.regimen == "Anual"
+
+    def se_inscribe(self, semestre: int) -> bool:
+        """Las anuales solo abren inscripción en el 1° semestre."""
+        return semestre == 1 or not self.anual
 
 
 @dataclass
@@ -117,6 +121,15 @@ def _texto(v) -> str | None:
     return None if not v or v.lower() in ("no encontrado", "nan") else v
 
 
+def _regimen(v, semanal: int | None, total: int | None) -> str | None:
+    """Un semestre tiene 16 semanas. Si la página dice "Anual" pero las horas son de un solo
+    semestre (Máquinas Térmicas: 4 por semana, 64 en total), es semestral."""
+    texto = (_texto(v) or "").capitalize()
+    if semanal and total and (not texto or texto.startswith("Anual")):
+        return "Anual" if total > semanal * 20 else "Semestral"
+    return "Anual" if texto.startswith("Anual") else texto or None
+
+
 def id_carrera(c: dict) -> str:
     url = (c.get("url_plan_estudios") or c.get("url") or "").rstrip("/")
     return url.rsplit("/", 1)[-1] if "/carrera/" in url else slugify(c.get("carrera", ""))
@@ -133,8 +146,8 @@ def _normalizar_carrera(c: dict) -> Carrera:
         mid = slugify(nombre)
         if mid in materias:   # repetida en el plan
             continue
-        materias[mid] = Materia(mid, nombre, _texto(m.get("regimen_de_cursada")),
-                                _entero(m.get("carga_horaria_semanal")), _entero(m.get("carga_horaria_total")),
+        semanal, total = _entero(m.get("carga_horaria_semanal")), _entero(m.get("carga_horaria_total"))
+        materias[mid] = Materia(mid, nombre, _regimen(m.get("regimen_de_cursada"), semanal, total), semanal, total,
                                 correlativas_texto=m.get("correlativas"))
         por_clave[clave(nombre)] = mid
 
@@ -144,7 +157,10 @@ def _normalizar_carrera(c: dict) -> Carrera:
         crudo = mat.correlativas_texto
         if not crudo or isinstance(crudo, str) and clave(crudo).startswith("no tiene"):
             continue
-        texto = " - ".join(crudo) if isinstance(crudo, list) else str(crudo)
+        texto = " • ".join(crudo) if isinstance(crudo, list) else str(crudo)
+        # "70% de las unidades curriculares de la carrera" se pasa a cantidad de materias
+        texto = re.sub(r"(\d+)\s*%\s*de\s*(?:las?|los)?\s*(?=unidades|materias|asignaturas)",
+                       lambda m: f"{-(-len(materias) * int(m.group(1)) // 100)} ", texto)
         otras = [m.nombre for m in materias.values() if m.id != mat.id]
         encontradas, cantidad = extraer_correlativas(texto, otras)
         mat.correlativas = [por_clave[clave(n)] for n in encontradas if clave(n) in por_clave]
@@ -157,7 +173,13 @@ def _normalizar_carrera(c: dict) -> Carrera:
         for s in it.get("semestres", []):
             ids = []
             for nombre in s.get("materias", []):
+                nombre = re.sub(r"\s*\(anual\)", "", nombre, flags=re.I)
                 mid = mejor_coincidencia(nombre, por_clave)
+                # a veces la página pone varias materias en un mismo renglón
+                varias = [] if mid else extraer_correlativas(nombre, [m.nombre for m in materias.values()])[0]
+                if len(varias) > 1:
+                    ids += [{"id": por_clave[clave(n)], "nombre": n} for n in varias]
+                    continue
                 ids.append({"id": mid, "nombre": materias[mid].nombre if mid else limpiar_espacios(nombre)})
             semestres.append({"orden": s.get("orden"), "anio": s.get("año", s.get("anio")),
                               "semestre": s.get("semestre"), "materias": ids})
@@ -213,7 +235,8 @@ def _normalizar_oferta(datos: list[dict] | None) -> dict[str, Actividad]:
     la misma comisión una vez por día en el formato sin aulas) y quita días duplicados."""
     actividades: dict[str, Actividad] = {}
     for a in datos or []:
-        nombre = limpiar_espacios(re.sub(r"\s*\([A-Z]{1,2}\d{3,5}\)\s*$", "", str(a.get("actividad") or "")))
+        nombre = str(a.get("actividad") or "").replace("(cid:0)", "")      # carácter ilegible del PDF
+        nombre = limpiar_espacios(re.sub(r"\s*\([A-Z]{1,2}\d{3,5}\)\s*$", "", nombre))
         if not nombre:
             continue
         act = actividades.get(slugify(nombre))
@@ -265,15 +288,37 @@ def oferta_de_carrera(carrera: Carrera) -> dict[str, list[Comision]]:
         return _oferta_carrera[clave_cache]
     por_clave = {clave(m.nombre): m.id for m in carrera.materias.values()}
     res: dict[str, list[Comision]] = {}
+    variantes: dict[str, list[Comision]] = {}
     for act in oferta().values():
         mid = mejor_coincidencia(act.nombre, por_clave, umbral=0.9)
         if mid:
             res.setdefault(mid, []).extend(act.comisiones)
+            continue
+        # "Laboratorio Interdisciplinario (Diagnóstico Ambiental)" es una opción de "Laboratorio Interdisciplinario"
+        base, _, tema = act.nombre.partition("(")
+        mid = por_clave.get(clave(base)) if tema else None
+        if mid:
+            tema = tema.strip(" )").capitalize()
+            variantes.setdefault(mid, []).extend(Comision(f"{c.codigo} · {tema}", c.docentes, c.clases) for c in act.comisiones)
+    for mid, comisiones in variantes.items():
+        res.setdefault(mid, comisiones)      # solo si la materia no figura con su propio nombre
     _oferta_carrera[clave_cache] = res
     return res
 
 
 _oferta_carrera: dict = {}
+
+
+# Las anuales no figuran en la oferta del 2° semestre. Para las que tienen siempre el mismo
+# horario se anota acá, y se usa mientras no esté cargada la oferta de un 1° semestre.
+HORARIOS_HABITUALES = {
+    ("licenciatura-en-sistemas", "taller-de-tesina-de-licenciatura"): [(4, "18:00", "22:00")],   # jueves a la noche
+}
+
+
+def horario_habitual(carrera: Carrera, materia: Materia) -> list[Comision]:
+    clases = HORARIOS_HABITUALES.get((carrera.id, materia.id))
+    return [Comision("Horario habitual", [], [Clase(*c) for c in clases])] if clases else []
 
 
 def texto_horarios(comision: Comision) -> tuple[str, str]:

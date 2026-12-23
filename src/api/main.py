@@ -1,24 +1,26 @@
 """
 API de Rutas de Cursada (FastAPI, sin base de datos: todo en archivos JSON).
 
-    cd src
-    uvicorn api.main:app --reload
+    python -m uvicorn api.main:app --reload --app-dir src
 
 Documentación interactiva: http://localhost:8000/docs
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import re
 import secrets
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api import config, datos, scraping, usuarios
+from api import config, datos, scraping, sesion, usuarios
 from api.excel import exportar
 from api.normalizacion import clave
 from api.planificador import Preferencias, avance, planificar
-from api.usuarios import MateriaUsuario, ResenaNueva, UsuarioCambios, UsuarioNuevo
+from api.usuarios import Clave, MateriaUsuario, ResenaNueva, UsuarioCambios, UsuarioNuevo
 
 app = FastAPI(
     title="Rutas de Cursada UNGS",
@@ -28,7 +30,7 @@ app = FastAPI(
     openapi_tags=[
         {"name": "Carreras", "description": "Plan de estudios, correlativas, itinerarios y ámbitos"},
         {"name": "Oferta", "description": "Comisiones, días y horarios del período"},
-        {"name": "Usuarios", "description": "Materias aprobadas, notas y preferencias"},
+        {"name": "Cuenta", "description": "Registro, ingreso y datos del estudiante (requieren el token de la sesión)"},
         {"name": "Reseñas", "description": "Opiniones de aulas y comisiones"},
         {"name": "Planificación", "description": "Caminos por semestre y exportación a Excel"},
         {"name": "Scraping", "description": "Actualizar los datos ejecutando los scripts"},
@@ -48,13 +50,6 @@ def _carrera(carrera_id: str) -> datos.Carrera:
         disponibles = ", ".join(datos.carreras()) or "ninguna (corré el scraping de carreras)"
         raise HTTPException(404, f"No existe la carrera '{carrera_id}'. Disponibles: {disponibles}")
     return c
-
-
-def _usuario(uid: str) -> dict:
-    u = usuarios.obtener(uid)
-    if not u:
-        raise HTTPException(404, f"No existe el usuario '{uid}'")
-    return u
 
 
 def _materia_json(m: datos.Materia, carrera: datos.Carrera) -> dict:
@@ -96,7 +91,7 @@ def estado_datos():
     return {
         "carreras": {**info(config.CARRERAS_JSON), "cantidad": len(datos.carreras())},
         "oferta": {**info(config.PERIODO_JSON), "actividades": len(datos.oferta()), "periodo": datos.periodo_actual()},
-        "usuarios": len(usuarios.listar()),
+        "usuarios": usuarios.cantidad(),
         "resenas": len(usuarios.listar_resenas()),
     }
 
@@ -157,12 +152,10 @@ def ambitos_carrera(carrera_id: str):
 @app.get("/carreras/{carrera_id}/correlativas", tags=["Carreras"],
          summary="Árbol de correlativas (nodos y aristas) con el estado de cada materia")
 def arbol_correlativas(carrera_id: str,
-                       aprobadas: list[str] = Query([], description="ids o nombres"),
-                       usuario_id: str | None = None):
+                       aprobadas: list[str] = Query([], description="ids o nombres")):
     c = _carrera(carrera_id)
     ok = _resolver_ids(c, aprobadas)
-    if usuario_id:
-        ok |= usuarios.aprobadas(_usuario(usuario_id)) & set(c.materias)
+    semestre = datos.periodo_actual()["semestre"]
     nivel: dict[str, int] = {}
 
     def calc(mid, pila=()):
@@ -175,7 +168,7 @@ def arbol_correlativas(carrera_id: str,
     for m in c.materias.values():
         if m.id in ok:
             est = "aprobada"
-        elif set(m.correlativas) <= ok and (m.requiere_cantidad or 0) <= len(ok):
+        elif set(m.correlativas) <= ok and (m.requiere_cantidad or 0) <= len(ok) and m.se_inscribe(semestre):
             est = "disponible"
         else:
             est = "bloqueada"
@@ -189,11 +182,17 @@ def arbol_correlativas(carrera_id: str,
 def oferta_carrera(carrera_id: str):
     c = _carrera(carrera_id)
     of = datos.oferta_de_carrera(c)
+    periodo = datos.periodo_actual()
+    abiertas = [m for m in c.materias.values() if m.se_inscribe(periodo["semestre"])]
     return {
-        "periodo": datos.periodo_actual(),
+        "periodo": periodo,
         "materias": [{"id": m.id, "nombre": m.nombre, "comisiones": [x.a_dict() for x in of[m.id]]}
-                     for m in c.materias.values() if m.id in of],
-        "sin_oferta": [{"id": m.id, "nombre": m.nombre} for m in c.materias.values() if m.id not in of],
+                     for m in abiertas if m.id in of],
+        "sin_oferta": [{"id": m.id, "nombre": m.nombre} for m in abiertas if m.id not in of],
+        # anuales en la oferta del 2° semestre: la inscripción es solo en el 1°
+        "solo_primer_semestre": [
+            {"id": m.id, "nombre": m.nombre, "comisiones": [x.a_dict() for x in datos.horario_habitual(c, m)]}
+            for m in c.materias.values() if m not in abiertas],
     }
 
 
@@ -259,104 +258,154 @@ def listar_aulas():
 
 
 # ------------------------------------------------------------------ #
-# Usuarios
+# Cuenta del estudiante
 # ------------------------------------------------------------------ #
-@app.get("/usuarios", tags=["Usuarios"], summary="Listado de usuarios")
-def listar_usuarios():
-    return usuarios.listar()
+def _validar_carreras(ids: list[str]) -> list[str]:
+    for cid in ids:
+        _carrera(cid)
+    return list(dict.fromkeys(ids))
 
 
-@app.post("/usuarios", tags=["Usuarios"], status_code=201, summary="Crear usuario")
-def crear_usuario(datos_in: UsuarioNuevo):
-    if datos_in.carrera_id:
-        _carrera(datos_in.carrera_id)
-    return usuarios.crear(datos_in)
+def _con_token(u: dict) -> dict:
+    return {"token": sesion.abrir(u["id"]), "usuario": usuarios.publico(u)}
 
 
-@app.get("/usuarios/{uid}", tags=["Usuarios"], summary="Usuario con sus materias y preferencias")
-def ver_usuario(uid: str):
-    return _usuario(uid)
+@app.post("/auth/registro", tags=["Cuenta"], status_code=201, summary="Crear la cuenta e ingresar")
+def registrarse(nuevo: UsuarioNuevo):
+    nuevo.carreras = _validar_carreras(nuevo.carreras)
+    u = usuarios.crear(nuevo, sesion.cifrar(nuevo.clave))
+    if not u:
+        raise HTTPException(409, "Ya hay una cuenta con ese email")
+    return _con_token(u)
 
 
-@app.patch("/usuarios/{uid}", tags=["Usuarios"], summary="Modificar nombre, email o carrera")
-def cambiar_usuario(uid: str, cambios: UsuarioCambios):
-    valores = cambios.model_dump(exclude_unset=True)
-    if valores.get("carrera_id"):
-        _carrera(valores["carrera_id"])
-    _usuario(uid)
-    return usuarios.modificar(uid, lambda u: u.update(valores))
+class Ingreso(BaseModel):
+    email: str = Field(max_length=254)
+    clave: str = Field(max_length=128)
 
 
-@app.delete("/usuarios/{uid}", tags=["Usuarios"], status_code=204, summary="Borrar usuario")
-def borrar_usuario(uid: str):
-    if not usuarios.borrar(uid):
-        raise HTTPException(404, f"No existe el usuario '{uid}'")
+@app.post("/auth/login", tags=["Cuenta"], summary="Ingresar")
+def ingresar(i: Ingreso):
+    u = usuarios.por_email(i.email.strip())
+    if not u or not sesion.coincide(i.clave, u["clave"]):
+        raise HTTPException(401, "El email o la contraseña no son correctos")
+    return _con_token(u)
+
+
+@app.post("/auth/salir", tags=["Cuenta"], status_code=204, summary="Cerrar la sesión", dependencies=[Depends(sesion.cerrar)])
+def salir():
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _carrera_de(u: dict) -> datos.Carrera:
-    if not u.get("carrera_id"):
-        raise HTTPException(422, "El usuario no tiene carrera asignada (PATCH /usuarios/{id} con carrera_id)")
-    return _carrera(u["carrera_id"])
+def _modificar(u: dict, cambio) -> dict:
+    return usuarios.publico(usuarios.modificar(u["id"], cambio))
 
 
-@app.put("/usuarios/{uid}/materias/{materia_id}", tags=["Usuarios"],
-         summary="Registrar una materia (aprobada, regular, cursando o libre) con nota")
-def registrar_materia(uid: str, materia_id: str, m: MateriaUsuario):
-    c = _carrera_de(_usuario(uid))
-    mid = next(iter(_resolver_ids(c, [materia_id])))
-    return usuarios.modificar(uid, lambda u: u.setdefault("materias", {}).__setitem__(mid, m.model_dump()))
+@app.get("/yo", tags=["Cuenta"], summary="Mis datos, materias y preferencias")
+def ver_cuenta(u: dict = Depends(sesion.usuario_actual)):
+    return usuarios.publico(u)
 
 
-class MateriasLote(BaseModel):
-    aprobadas: list[str] = Field(description="ids o nombres de materias")
-    incluir_correlativas: bool = Field(True, description="Marca también las correlativas como aprobadas")
+@app.patch("/yo", tags=["Cuenta"], summary="Modificar nombre, email o carreras")
+def cambiar_cuenta(cambios: UsuarioCambios, u: dict = Depends(sesion.usuario_actual)):
+    valores = cambios.model_dump(exclude_none=True)
+    if "carreras" in valores:
+        valores["carreras"] = _validar_carreras(valores["carreras"])
+    if "email" not in valores:
+        return _modificar(u, lambda x: x.update(valores))
+    valores["email"] = valores["email"].lower()
+    with usuarios.emails:
+        otro = usuarios.por_email(valores["email"])
+        if otro and otro["id"] != u["id"]:
+            raise HTTPException(409, "Ya hay una cuenta con ese email")
+        return _modificar(u, lambda x: x.update(valores))
 
 
-@app.post("/usuarios/{uid}/materias/aprobadas", tags=["Usuarios"], summary="Marcar varias materias aprobadas")
-def aprobar_varias(uid: str, lote: MateriasLote):
-    c = _carrera_de(_usuario(uid))
-    ids = _resolver_ids(c, lote.aprobadas)
-    if lote.incluir_correlativas:
-        pila = list(ids)
-        while pila:
-            for r in c.materias[pila.pop()].correlativas:
-                if r not in ids:
-                    ids.add(r)
-                    pila.append(r)
-
-    def aplicar(u):
-        mats = u.setdefault("materias", {})
-        for mid in ids:
-            mats.setdefault(mid, {"estado": "aprobada", "nota": None, "anio": None, "semestre": None, "comision": None})
-            mats[mid]["estado"] = "aprobada"
-
-    return usuarios.modificar(uid, aplicar)
+@app.delete("/yo", tags=["Cuenta"], status_code=204, summary="Borrar mi cuenta")
+def borrar_cuenta(u: dict = Depends(sesion.usuario_actual)):
+    usuarios.borrar(u["id"])
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@app.delete("/usuarios/{uid}/materias/{materia_id}", tags=["Usuarios"], summary="Quitar una materia registrada")
-def quitar_materia(uid: str, materia_id: str):
-    u = _usuario(uid)
+class CambioClave(BaseModel):
+    actual: str = Field(max_length=128)
+    nueva: Clave
+
+
+@app.put("/yo/clave", tags=["Cuenta"], summary="Cambiar la contraseña (cierra las otras sesiones)")
+def cambiar_clave(c: CambioClave, u: dict = Depends(sesion.usuario_actual)):
+    if not sesion.coincide(c.actual, u["clave"]):
+        raise HTTPException(422, "La contraseña actual no es correcta")
+    cifrada = sesion.cifrar(c.nueva)
+    return _con_token(usuarios.modificar(u["id"], lambda x: x.update(clave=cifrada, sesiones={})))
+
+
+class Foto(BaseModel):
+    foto: str | None = Field(max_length=300_000, description="data:image/jpeg;base64,... o null para quitarla")
+
+
+@app.put("/yo/foto", tags=["Cuenta"], summary="Cambiar o quitar la foto (la web la achica antes de enviarla)")
+def cambiar_foto(f: Foto, u: dict = Depends(sesion.usuario_actual)):
+    if f.foto is not None:
+        m = re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)", f.foto)
+        try:
+            base64.b64decode(m.group(1), validate=True) if m else None
+        except binascii.Error:
+            m = None
+        if not m:
+            raise HTTPException(422, "La foto tiene que ser una imagen JPG, PNG o WebP")
+    return _modificar(u, lambda x: x.update(foto=f.foto))
+
+
+@app.put("/yo/preferencias", tags=["Cuenta"], summary="Guardar horarios y preferencias de cursada")
+def guardar_preferencias(prefs: Preferencias, u: dict = Depends(sesion.usuario_actual)):
+    return _modificar(u, lambda x: x.update(preferencias=prefs.model_dump()))
+
+
+class Cursadas(BaseModel):
+    carrera_id: str
+    materias: list[str] = Field(description="Todas las cursadas de esa carrera (ids o nombres). Reemplaza la lista anterior")
+
+
+@app.put("/yo/cursadas", tags=["Cuenta"], summary="Informar las materias cursadas (regularizadas o aprobadas) de una carrera")
+def guardar_cursadas(lote: Cursadas, u: dict = Depends(sesion.usuario_actual)):
+    c = _carrera(lote.carrera_id)
+    ids = _resolver_ids(c, lote.materias)
+
+    def aplicar(x):
+        mats = x.setdefault("materias", {})
+        for mid in c.materias:
+            if mid not in ids:
+                if mats.get(mid, {}).get("estado") in ("aprobada", "regular"):
+                    del mats[mid]
+            elif mats.get(mid, {}).get("estado") not in ("aprobada", "regular"):
+                mats[mid] = MateriaUsuario(estado="regular").model_dump()
+
+    return _modificar(u, aplicar)
+
+
+@app.put("/yo/materias/{materia_id}", tags=["Cuenta"],
+         summary="Registrar una materia con su detalle (aprobada, regular, cursando o libre; nota opcional)")
+def registrar_materia(materia_id: str, m: MateriaUsuario, u: dict = Depends(sesion.usuario_actual)):
+    for cid in u["carreras"]:
+        c = datos.carreras().get(cid)
+        if c and materia_id in c.materias:
+            return _modificar(u, lambda x: x.setdefault("materias", {}).__setitem__(materia_id, m.model_dump()))
+    raise HTTPException(422, f"La materia '{materia_id}' no está en el plan de tus carreras")
+
+
+@app.delete("/yo/materias/{materia_id}", tags=["Cuenta"], summary="Quitar una materia registrada")
+def quitar_materia(materia_id: str, u: dict = Depends(sesion.usuario_actual)):
     if materia_id not in (u.get("materias") or {}):
-        raise HTTPException(404, f"'{materia_id}' no está registrada para este usuario")
-    return usuarios.modificar(uid, lambda x: x["materias"].pop(materia_id))
+        raise HTTPException(404, f"'{materia_id}' no está registrada en tu cuenta")
+    return _modificar(u, lambda x: x["materias"].pop(materia_id, None))
 
 
-@app.get("/usuarios/{uid}/avance", tags=["Usuarios"], summary="Porcentaje de carrera y promedio")
-def avance_usuario(uid: str):
-    u = _usuario(uid)
-    c = _carrera_de(u)
-    notas = [v["nota"] for v in u.get("materias", {}).values() if v.get("estado") == "aprobada" and v.get("nota")]
-    return {**avance(c, usuarios.aprobadas(u)),
-            "promedio": round(sum(notas) / len(notas), 2) if notas else None,
-            "cursando": [c.materias[k].nombre for k, v in u.get("materias", {}).items()
-                         if v.get("estado") == "cursando" and k in c.materias]}
-
-
-@app.put("/usuarios/{uid}/preferencias", tags=["Usuarios"], summary="Guardar preferencias de planificación")
-def guardar_preferencias(uid: str, prefs: Preferencias):
-    _usuario(uid)
-    return usuarios.modificar(uid, lambda u: u.__setitem__("preferencias", prefs.model_dump()))
+@app.get("/yo/avance", tags=["Cuenta"], summary="Avance en cada una de mis carreras")
+def avance_cuenta(u: dict = Depends(sesion.usuario_actual)):
+    hechas = usuarios.cursadas(u)
+    return [{"carrera_id": c.id, "carrera": c.nombre, **avance(c, hechas)}
+            for c in (datos.carreras().get(cid) for cid in u["carreras"]) if c]
 
 
 # ------------------------------------------------------------------ #
@@ -372,8 +421,8 @@ def listar_resenas(aula: str | None = None, materia_id: str | None = None,
 def crear_resena(r: ResenaNueva):
     if not (r.aula or r.materia_id):
         raise HTTPException(422, "Indicá al menos un aula o una materia")
-    if r.usuario_id:
-        _usuario(r.usuario_id)
+    if r.usuario_id and not usuarios.obtener(r.usuario_id):
+        raise HTTPException(404, f"No existe el usuario '{r.usuario_id}'")
     if r.carrera_id:
         c = _carrera(r.carrera_id)
         if r.materia_id and r.materia_id not in c.materias:
@@ -392,21 +441,13 @@ def borrar_resena(rid: str):
 # Planificación
 # ------------------------------------------------------------------ #
 class PedidoPlan(BaseModel):
-    aprobadas: list[str] = Field(default_factory=list, description="ids o nombres de materias aprobadas")
-    usuario_id: str | None = Field(None, description="Usa las aprobadas y preferencias guardadas del usuario")
-    preferencias: Preferencias | None = None
+    aprobadas: list[str] = Field(default_factory=list, description="ids o nombres de materias cursadas (regularizadas o aprobadas)")
+    preferencias: Preferencias = Field(default_factory=Preferencias)
 
 
 def _plan(carrera_id: str, pedido: PedidoPlan) -> dict:
     c = _carrera(carrera_id)
-    aprobadas = _resolver_ids(c, pedido.aprobadas)
-    prefs = pedido.preferencias
-    if pedido.usuario_id:
-        u = _usuario(pedido.usuario_id)
-        aprobadas |= usuarios.aprobadas(u) & set(c.materias)
-        if prefs is None and u.get("preferencias"):
-            prefs = Preferencias(**u["preferencias"])
-    return planificar(c, aprobadas, prefs or Preferencias())
+    return planificar(c, _resolver_ids(c, pedido.aprobadas), pedido.preferencias)
 
 
 @app.post("/carreras/{carrera_id}/planificar", tags=["Planificación"],

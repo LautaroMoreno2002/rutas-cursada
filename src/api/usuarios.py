@@ -3,13 +3,15 @@ y las reseñas de aulas/comisiones en data/resenas.json."""
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
 
 from api import almacen, config
+from api.planificador import Preferencias
 
 ESTADOS = Literal["aprobada", "regular", "cursando", "libre"]
 
@@ -21,16 +23,23 @@ def ahora() -> str:
 # ------------------------------------------------------------------ #
 # Esquemas
 # ------------------------------------------------------------------ #
+Nombre = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+Clave = Annotated[str, StringConstraints(min_length=8, max_length=128)]
+Carreras = Annotated[list[str], Field(min_length=1, description="ids, ej. licenciatura-en-sistemas")]
+
+
 class UsuarioNuevo(BaseModel):
-    nombre: str = Field(min_length=1, max_length=120)
-    email: EmailStr | None = None
-    carrera_id: str | None = Field(None, description="Ej. licenciatura-en-sistemas")
+    nombre: Nombre
+    email: EmailStr
+    clave: Clave
+    carreras: Carreras
+    preferencias: Preferencias = Field(default_factory=Preferencias)
 
 
 class UsuarioCambios(BaseModel):
-    nombre: str | None = Field(None, min_length=1, max_length=120)
+    nombre: Nombre | None = None
     email: EmailStr | None = None
-    carrera_id: str | None = None
+    carreras: Carreras | None = None
 
 
 class MateriaUsuario(BaseModel):
@@ -55,6 +64,7 @@ class ResenaNueva(BaseModel):
 # Usuarios
 # ------------------------------------------------------------------ #
 _ID = re.compile(r"^[a-f0-9]{8,32}$")
+emails = threading.Lock()   # evita dos cuentas con el mismo email si se registran a la vez
 
 
 def _ruta(uid: str):
@@ -63,21 +73,22 @@ def _ruta(uid: str):
     return config.USUARIOS_DIR / f"{uid}.json"
 
 
-def listar() -> list[dict]:
-    if not config.USUARIOS_DIR.exists():
-        return []
-    res = []
-    for archivo in sorted(config.USUARIOS_DIR.glob("*.json")):
-        u = almacen.leer(archivo, {})
-        if u:
-            res.append(resumen(u))
-    return sorted(res, key=lambda u: u["creado_en"])
+def _todos() -> list[dict]:
+    return [almacen.leer(a, {}) for a in config.USUARIOS_DIR.glob("*.json")] if config.USUARIOS_DIR.exists() else []
 
 
-def resumen(u: dict) -> dict:
-    aprobadas = [k for k, v in u.get("materias", {}).items() if v.get("estado") == "aprobada"]
-    return {k: u.get(k) for k in ("id", "nombre", "email", "carrera_id", "creado_en", "actualizado_en")} | {
-        "materias_aprobadas": len(aprobadas)}
+def cantidad() -> int:
+    return len(_todos())
+
+
+def por_email(email: str) -> dict | None:
+    """Solo cuentas con contraseña: ignora los usuarios de versiones anteriores, que no tenían."""
+    return next((u for u in _todos() if u.get("clave") and (u.get("email") or "") == email.lower()), None)
+
+
+def publico(u: dict) -> dict:
+    """Lo que ve el propio usuario: todo menos la contraseña cifrada y las sesiones."""
+    return {k: v for k, v in u.items() if k not in ("clave", "sesiones")}
 
 
 def obtener(uid: str) -> dict | None:
@@ -85,11 +96,14 @@ def obtener(uid: str) -> dict | None:
     return almacen.leer(ruta) if ruta else None
 
 
-def crear(datos: UsuarioNuevo) -> dict:
-    uid = uuid.uuid4().hex[:12]
-    u = {"id": uid, **datos.model_dump(), "creado_en": ahora(), "actualizado_en": ahora(),
-         "materias": {}, "preferencias": {}}
-    almacen.escribir(_ruta(uid), u)
+def crear(datos: UsuarioNuevo, clave_cifrada: str) -> dict | None:
+    """Devuelve None si el email ya está registrado."""
+    with emails:
+        if por_email(datos.email):
+            return None
+        u = {"id": uuid.uuid4().hex[:12], **datos.model_dump(), "email": datos.email.lower(), "clave": clave_cifrada,
+             "foto": None, "materias": {}, "sesiones": {}, "creado_en": ahora(), "actualizado_en": ahora()}
+        almacen.escribir(_ruta(u["id"]), u)
     return u
 
 
@@ -116,8 +130,10 @@ def borrar(uid: str) -> bool:
     return True
 
 
-def aprobadas(u: dict) -> set[str]:
-    return {k for k, v in (u.get("materias") or {}).items() if v.get("estado") == "aprobada"}
+def cursadas(u: dict) -> set[str]:
+    """Regularizadas o aprobadas: con cualquiera de las dos se puede cursar la siguiente.
+    Se guardan por materia, así una materia compartida por dos carreras se informa una sola vez."""
+    return {k for k, v in (u.get("materias") or {}).items() if v.get("estado") in ("aprobada", "regular")}
 
 
 # ------------------------------------------------------------------ #
