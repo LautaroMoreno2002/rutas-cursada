@@ -74,13 +74,13 @@ const Datos = (() => {
     cambiarClave: (actual, nueva) => entrar("/yo/clave", { actual, nueva }, "PUT"),
     cambiarFoto: (foto) => json("/yo/foto", { foto }, "PUT"),
     guardarPreferencias: (p) => json("/yo/preferencias", p, "PUT"),
-    guardarCursadas: (carrera_id, materias, estado) => json("/yo/cursadas", { carrera_id, materias, estado }, "PUT"),
-    guardarMateria: (id, m) => json(`/yo/materias/${encodeURIComponent(id)}`, m, "PUT"),
-    aprobarRegularizadas: (carrera_id) => json("/yo/aprobadas", { carrera_id }, "PUT"),
+    /** cambios: { id: { estado, nota, anio, semestre } } solo con las que cambiaron. null = ya no está cursada */
+    guardarMaterias: (carrera_id, cambios) => json("/yo/materias", { carrera_id, cambios }, "PUT"),
     avance: () => json("/yo/avance"),
     // ---- mis rutas: { nombre, preferencias, materias: [{ id, anio, semestre, comision }] }. `ruta`: su id o "elegida"
     ruta: (id, ruta) => json(rutas(id, ruta)),
     crearRuta: (id, r) => json(rutas(id), r),
+    /** Con `guardar: false` en los cambios, devuelve cómo quedaría sin guardarla. */
     cambiarRuta: (id, ruta, cambios) => json(rutas(id, ruta), cambios, "PUT"),
     elegirRuta: (id, ruta) => json(`${rutas(id, ruta)}/elegir`, undefined, "PUT"),
     borrarRuta: (id, ruta) => pedir(rutas(id, ruta), undefined, "DELETE"),

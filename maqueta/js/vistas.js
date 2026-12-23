@@ -232,7 +232,7 @@ function svgArbol(nodos, aristas) {
 
 Vistas.avance = (carreras, id, { nodos, aristas, av, disponibles, enPrimerSemestre }) => `
   <div class="cabecera"><div><h1>Mi avance</h1>
-    <p class="suave">Tocá las materias que ya tenés regularizadas o aprobadas (también se marcan sus correlativas).
+    <p class="suave">Tocá las materias que ya tenés regularizadas o aprobadas (también se marcan sus correlativas) y guardá los cambios.
       Para cursar la siguiente alcanza con tenerla regularizada.
       ¿Preferís una lista? <a href="#/configuracion/materias/${esc(id)}">Marcalas en Configuración</a>.
       Las notas y los finales van en <a href="#/notas/${esc(id)}">Notas</a>.</p></div></div>
@@ -367,7 +367,8 @@ Vistas.planificar = (carreras, id, inicios, cursadas, preferencias, periodo) => 
         `<label><input type="radio" name="inicio" value="${i}" ${i ? "" : "checked"}> ${x.semestre}° sem. ${x.anio}</label>`).join("")}</div></fieldset>
       <div id="campos-plan">${camposPreferencias(preferencias, periodo)}</div>
       <button type="submit" class="btn primario ancho" id="btn-planificar">Armar caminos</button>
-      <p class="tenue centrado">Lo que cambies acá vale para esta vez. <a href="#/configuracion/horarios">Cambiar mis preferencias</a></p>
+      <p class="tenue centrado">Lo que cambies acá vale para esta vez, salvo que lo guardes.</p>
+      <button type="button" class="btn ancho" id="btn-guardar-preferencias">Guardar como mis preferencias</button>
     </form>
     <section id="resultado" aria-live="polite"></section>
   </div>`;
@@ -385,8 +386,8 @@ Vistas.sinRutas = (carreras, id) => `
 const duracion = (r) => `${r.cantidad_semestres} ${r.cantidad_semestres === 1 ? "semestre" : "semestres"} · ${
   r.sin_ubicar ? `${r.sin_ubicar === 1 ? "falta" : "faltan"} ${r.sin_ubicar} ${r.sin_ubicar === 1 ? "materia" : "materias"}` : r.finaliza ? `termina ${esc(r.finaliza.toLowerCase())}` : "completa"}`;
 
-/** `sinGuardar`: la ruta guardada cambió sola (por lo que se cursó o por la oferta) y falta aceptarlo. */
-Vistas.ruta = (carreras, id, res, { deshacer, sinGuardar }) => {
+/** `alAbrir`: si hay avisos es porque cambió sola, por lo que se cursó o por la oferta, y falta guardarlo. */
+Vistas.ruta = (carreras, id, res, { deshacer, alAbrir }) => {
   const p = res.planes[0], faltan = p.sin_ubicar, prox = res.proximo;
   return `
   <div class="cabecera"><div><h1>Mis rutas</h1>
@@ -406,9 +407,9 @@ Vistas.ruta = (carreras, id, res, { deshacer, sinGuardar }) => {
       <button type="button" class="btn" id="btn-excel">⬇ Excel</button>
       <button type="button" class="btn" id="btn-borrar-ruta">Borrar</button></div>
   </div>
-  ${res.avisos.length ? `<div class="nota alerta objetivo"><span>ℹ</span><div><b>${sinGuardar ? "Tu ruta necesita ajustes" : "Se acomodó el resto de la ruta"}</b>
+  ${res.avisos.length ? `<div class="nota alerta objetivo"><span>ℹ</span><div><b>${alAbrir ? "Tu ruta necesita ajustes" : "Se acomodó el resto de la ruta"}</b>
     <ul>${res.avisos.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
-    ${sinGuardar ? `<button type="button" class="btn chico" id="btn-aceptar">Guardar así</button>` : ""}</div></div>` : ""}
+    ${alAbrir ? `<p>Si te sirve así, guardá los cambios.</p>` : ""}</div></div>` : ""}
   ${deshacer ? `<p class="parrafo"><button type="button" class="btn chico" id="btn-deshacer">↶ Deshacer el último cambio</button></p>` : ""}
   ${faltan.length ? `<div class="nota info objetivo"><span>ℹ</span><div><b>${faltan.length === 1 ? "Falta ubicar 1 materia" : `Faltan ubicar ${faltan.length} materias`}</b>
     <p>Agregalas en cada semestre, o dejá que ubiquemos las que faltan sin mover lo que ya elegiste.</p>
@@ -461,7 +462,7 @@ Vistas.cambiarMateria = (materia, actual, semestres, comisiones) => `
       ${[...new Set(comisiones.map((c) => c.clave))].map((c) => `<option ${c === actual?.comision ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>`
       : `<p class="tenue parrafo">No figura en la última oferta: el horario queda a confirmar.</p>`}
     <p class="tenue parrafo">${materia.regimen === "Anual" ? "Es anual: empieza en un 1° semestre. " : ""}Si otra materia queda superpuesta o sin su correlativa, la reubicamos y te avisamos.</p>
-    ${botonesDialogo("Guardar cambio")}`;
+    ${botonesDialogo("Cambiar")}`;
 
 /** Tarjeta de Inicio con lo que toca cursar según la ruta elegida. */
 Vistas.loProximo = (id, res) => {

@@ -82,6 +82,7 @@ class RutaCambios(BaseModel):
     preferencias: Preferencias | None = None
     materias: Materias | None = None
     completar: bool = False
+    guardar: bool = Field(True, description="false: devuelve cómo quedaría, sin guardarla")
 
 
 class ResenaNueva(BaseModel):

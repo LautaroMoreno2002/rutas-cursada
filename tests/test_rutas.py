@@ -106,6 +106,19 @@ def test_sacar_una_materia(cliente, h, ruta):
     assert r["avisos"] == [] and {m["id"] for m in r["planes"][0]["sin_ubicar"]} == fuera         # no vuelve sola
 
 
+def test_probar_un_cambio_sin_guardarlo(cliente, h, ruta):
+    def guardada():
+        return cliente.get(f"{RUTAS}/{ruta['id']}", headers=h).json()
+
+    antes, menos = guardada(), sin(ruta, "programacion-iii")
+    r = cambiar(cliente, h, ruta, materias=menos, guardar=False)
+    assert r["avisos"] and "programacion-iii" in {m["id"] for m in r["planes"][0]["sin_ubicar"]}
+    assert r["rutas"][0]["sin_ubicar"] == len(r["planes"][0]["sin_ubicar"])      # el resumen acompaña lo que se ve
+    assert guardada() == antes
+    r = cambiar(cliente, h, ruta, materias=r["materias"])                         # guardar lo que se probó no mueve nada más
+    assert r["avisos"] == [] and guardada()["materias"] == r["materias"] != antes["materias"]
+
+
 def test_postergar_corre_las_que_dependen_y_lo_avisa(cliente, h, ruta):
     antes = lugar(ruta, "programacion-i")
     despues = (antes[0] + 1, antes[1])

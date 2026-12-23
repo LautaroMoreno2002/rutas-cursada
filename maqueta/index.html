@@ -39,6 +39,12 @@
 
   <main id="contenido" tabindex="-1"></main>
 
+  <div class="barra-guardar oculto" id="barra-guardar" role="region" aria-label="Guardar cambios">
+    <p aria-live="polite"></p>
+    <button type="button" class="btn" id="btn-descartar">Descartar</button>
+    <button type="button" class="btn primario" id="btn-guardar">Guardar cambios</button>
+  </div>
+
   <footer class="pie">
     <a href="https://www.ungs.edu.ar" target="_blank" rel="noopener"><img src="img/ungs-logo-blanco.svg" alt="Universidad Nacional de General Sarmiento"></a>
     <p>Proyecto académico, no oficial de la UNGS.<br>
@@ -46,11 +52,19 @@
       · oferta <span id="pie-periodo"></span></p>
   </footer>
 
+  <dialog class="tarjeta" id="dlg-salir" aria-labelledby="titulo-salir">
+    <form method="dialog"><h2 id="titulo-salir">Tenés cambios sin guardar</h2>
+      <p class="parrafo">¿Querés guardarlos antes de seguir?</p>
+      <div class="botones"><button value="guardar" class="btn primario">Guardar</button>
+        <button value="descartar" class="btn">No guardar</button>
+        <button value="" class="btn">Seguir editando</button></div></form>
+  </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/datos.js"></script>
   <script src="js/vistas.js"></script>
   <script src="js/cuenta.js"></script>
+  <script src="js/edicion.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

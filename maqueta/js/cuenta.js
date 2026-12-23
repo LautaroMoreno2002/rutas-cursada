@@ -202,6 +202,9 @@ Vistas.registro = (carreras) => {
 };
 
 /* ============================================================ mi cuenta */
+/** Se guarda desde la barra de abajo. Un botón oculto alcanza para que también funcione la tecla Enter. */
+const guardarConEnter = `<button type="submit" class="oculto">Guardar</button>`;
+
 Vistas.cuenta = (u, avances) => `
   <div class="cabecera"><div><h1>Mi cuenta</h1></div></div>
   <div class="dos-columnas">
@@ -209,10 +212,10 @@ Vistas.cuenta = (u, avances) => `
       <div class="foto">${avatar(u, "grande")}
         <div class="botones">
           <label class="btn chico">Cambiar foto<input type="file" id="foto" accept="image/*" class="solo-lector"></label>
-          ${u.foto ? `<button type="button" class="btn chico" id="quitar-foto">Quitar</button>` : ""}</div></div>
+          <button type="button" class="btn chico ${u.foto ? "" : "oculto"}" id="quitar-foto">Quitar</button></div></div>
       <label class="campo"><span>Nombre y apellido</span><input name="nombre" value="${esc(u.nombre)}" autocomplete="name" maxlength="120" required></label>
       <label class="campo"><span>Email</span><input type="email" name="email" value="${esc(u.email)}" autocomplete="email" required></label>
-      ${errorForm}<button type="submit" class="btn primario">Guardar</button>
+      ${guardarConEnter}
     </form>
     <div class="tarjeta pad"><h2>Mi avance</h2>
       ${avances.map((a) => `<div class="avance-carrera"><a href="#/avance/${esc(a.carrera_id)}"><b>${esc(a.carrera)}</b></a>
@@ -279,7 +282,7 @@ Vistas.notas = (carreras, det, u, periodo, avance) => {
   };
   return `
   <div class="cabecera"><div><h1>Notas y finales</h1>
-    <p class="suave">Las que regularizaste y las que ya aprobaste. Se guarda solo.</p></div></div>
+    <p class="suave">Las que regularizaste y las que ya aprobaste. El promedio se actualiza al guardar.</p></div></div>
   <div class="filtros">${selectorCarrera(carreras, det.id)}
     <label class="campo"><span>Una regularizada me dura</span><select id="anios-regularidad"><option value="0">No avisar</option>${[1, 2, 3, 4, 5, 6].map((n) =>
       `<option value="${n}" ${n === anios ? "selected" : ""}>${n} ${n === 1 ? "año" : "años"}</option>`).join("")}</select></label></div>
@@ -310,7 +313,7 @@ Vistas.configMaterias = (carreras, det, cursadas, marcarComo) => {
     (grupos.get(s) || grupos.set(s, []).get(s)).push(m);
   });
   return `
-  <p class="suave parrafo">Tildá las materias que ya regularizaste o aprobaste. Se guarda solo, y también se marcan las correlativas.
+  <p class="suave parrafo">Tildá las materias que ya regularizaste o aprobaste y guardá los cambios. También se marcan las correlativas.
     ¿Te faltan pocas? Marcá todas y sacá las que no cursaste.</p>
   <div class="filtros">${selectorCarrera(carreras, det.id)}
     <label class="campo"><span>Materia</span><input type="search" id="filtro-materias" placeholder="Buscar…"></label></div>
@@ -328,26 +331,28 @@ Vistas.configMaterias = (carreras, det, cursadas, marcarComo) => {
 };
 
 Vistas.configCarreras = (mias, otras) => `
-  <div class="dos-columnas"><div class="tarjeta pad"><h2>Mis carreras</h2>
+  <div class="dos-columnas" id="config-carreras"><div class="tarjeta pad"><h2>Mis carreras</h2>
     <ul class="lista-carreras">${mias.map((c) => `<li><a href="#/carrera/${esc(c.id)}">${esc(c.nombre)}</a>
       ${mias.length > 1 ? `<button type="button" class="btn chico" data-quitar="${esc(c.id)}" aria-label="Quitar ${esc(c.nombre)}">Quitar</button>` : ""}</li>`).join("")}</ul>
     <p class="tenue">Las materias que comparten el mismo nombre en dos carreras se informan una sola vez.</p></div>
     ${otras.length ? `<form id="form-carrera" class="tarjeta pad"><h2>Agregar otra carrera</h2>
       <label class="campo"><span>Carrera</span><select name="carrera" required><option value="">Elegí una…</option>
         ${otras.map((c) => `<option value="${esc(c.id)}">${esc(c.nombre)}</option>`).join("")}</select></label>
-      ${errorForm}<button type="submit" class="btn primario">Agregar</button></form>` : ""}
+      <button type="submit" class="btn">Agregar</button></form>` : ""}
   </div>`;
 
 Vistas.configHorarios = (u, periodo) => `
   <form class="tarjeta pad" id="form-horarios"><h2>Mis horarios y preferencias</h2>
     <p class="suave parrafo">Planificar arranca con estos valores.</p>
     <div class="dos-columnas">${camposPreferencias(u.preferencias, periodo)}</div>
-    ${errorForm}<button type="submit" class="btn primario">Guardar</button></form>`;
+    ${guardarConEnter}</form>`;
 
 /* ============================================================ ayuda */
 const AYUDA = [
   ["¿Qué materias marco como cursadas?", `Las que regularizaste (4 o más, aunque te falte el final) y las aprobadas. Con la correlativa
     regularizada ya podés cursar la siguiente. Se marcan en <a href="#/configuracion/materias">Configuración</a> o en el árbol de <a href="#/avance">Mi avance</a>.`],
+  ["¿Cuándo se guardan mis cambios?", `Cuando tocás "Guardar cambios", abajo de todo. Ahí mismo dice si ya está todo guardado o si falta algo, y con "Descartar"
+    volvés a lo último guardado. Si te vas sin guardar, te preguntamos antes.`],
   ["¿Cómo cargo mis notas y veo qué finales debo?", `En <a href="#/notas">Notas</a>: pasá cada materia a "Aprobada" y poné la nota. Ahí tenés tu promedio y los finales pendientes.
     Si elegís cuánto te dura una regularizada, te avisa cuándo vence cada una.`],
   ["¿Cómo agrego otra carrera?", `En <a href="#/configuracion/carreras">Configuración › Mis carreras</a>. Después la elegís en el selector de cada pantalla.`],
@@ -356,12 +361,12 @@ const AYUDA = [
   ["¿Puedo armar mi propia ruta?", `Sí. En <a href="#/rutas">Mis rutas</a>, "Armar una propia" crea una vacía y vas agregando materias en cada semestre: solo
     aparecen las que podés cursar. Si no querés seguir hasta el final, "Completar lo que falta" ubica el resto sin mover lo tuyo.`],
   ["¿Puedo modificar una ruta?", `Sí, todas. En cada materia, "cambiar" la pasa a otro semestre o comisión y "sacar" la quita; "Agregar materias" suma otras.
-    Si alguna queda sin su correlativa o superpuesta, la movemos y te contamos por qué. Podés deshacer el último cambio.`],
+    Si alguna queda sin su correlativa o superpuesta, la movemos y te contamos por qué. Podés deshacer el último cambio, y nada queda firme hasta que guardás.`],
   ["¿Cuántas rutas puedo guardar?", `Hasta 20 por carrera. Una es la elegida, la que ves en Inicio, y la cambiás cuando quieras con "Elegir esta ruta".
     Para probar una variante sin perder la original, usá "Duplicar".`],
   ["¿Qué pasa con mis rutas cuando curso una materia?", `Al marcarla como cursada sale de todas. Si un semestre ya pasó y no la marcaste, te proponemos una nueva fecha.`],
   ["¿Puedo cargar mis horarios exactos?", `Sí. En "Cuándo puedo cursar" elegí "Por día y hora" y poné desde y hasta qué hora podés cada día.
-    Con el + agregás otro rato el mismo día. Se guardan en <a href="#/configuracion/horarios">Configuración</a>.`],
+    Con el + agregás otro rato el mismo día. Los de siempre se guardan en <a href="#/configuracion/horarios">Configuración</a>.`],
   ["¿Puedo elegir cuándo recibirme?", `Sí, con "Quiero terminar, como mucho, en". Si no se llega, te explicamos por qué y qué podés cambiar para lograrlo.`],
   ["¿Qué hace la prioridad?", `Define qué materias entran primero en cada semestre. Conviene dejar las anuales primero: si perdés la inscripción,
     esperás un año. Con las semestrales primero, el camino suele ser más largo.`],
